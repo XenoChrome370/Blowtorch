@@ -1,11 +1,11 @@
-# Xcode
-*.xcodeproj/*
-!*.xcodeproj/project.pbxproj
-!*.xcodeproj/xcshareddata/
-*.xcworkspace/
+# SwiftPM / Xcode
+.build/
+.build-*/
+.swiftpm/
 DerivedData/
 xcuserdata/
-*.moved-aside
+*.xcodeproj/xcuserdata/
+*.xcworkspace/
 *.xcuserstate
 
 # Distribution
@@ -17,7 +17,6 @@ dist/
 
 # Rust
 rust/target/
-Blowtorch/Bridging/Generated/
 **/*.rs.bk
 
 # macOS
@@ -33,5 +32,3 @@ Blowtorch/Bridging/Generated/
 # Env / secrets
 .env
 .env.*
-
-.derivedData/

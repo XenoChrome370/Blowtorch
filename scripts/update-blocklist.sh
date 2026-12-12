@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Download EasyList and EasyPrivacy and write the WKContentRuleList shipped with the app.
-# A normal Xcode build does not run this. Commit the compressed artifact it produces.
+# Download EasyList and EasyPrivacy and write the WKContentRuleList shipped with
+# BlowtorchCore. A normal Swift build does not run this. Commit the compressed
+# artifact it produces.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # Raw DEFLATE (RFC 1951), the format Foundation's .zlib decompressor expects.
 # The JSON is decoded in-process for WebKit's one-time compile.
-OUT="$ROOT/Blowtorch/Resources/Blocker/blocker.deflate"
-OUT_JSON="$ROOT/Blowtorch/Resources/Blocker/blocker.json"
+OUT="$ROOT/Sources/BlowtorchCore/Resources/Blocker/blocker.deflate"
+OUT_JSON="$ROOT/Sources/BlowtorchCore/Resources/Blocker/blocker.json"
 TMP="$(mktemp)"
 EASY="$(mktemp)"
 PRIV="$(mktemp)"

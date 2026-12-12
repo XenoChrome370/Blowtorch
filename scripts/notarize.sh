@@ -20,7 +20,7 @@ TARGET="${1:-}"
 PROFILE="${BLOWTORCH_NOTARY_PROFILE:-blowtorch-notary}"
 
 if [[ -z "$TARGET" ]]; then
-  echo "usage: $0 <Blowtorch.app|Blowtorch.dmg|Blowtorch.zip|Blowtorch.pkg>" >&2
+  echo "usage: $0 <Blowtorch-<version>.dmg|blowtorchd.app|bt.zip>" >&2
   exit 2
 fi
 if [[ ! -e "$TARGET" ]]; then

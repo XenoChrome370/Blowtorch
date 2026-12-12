@@ -1,0 +1,209 @@
+import Foundation
+
+public enum ConfigError: Error, Equatable, Sendable {
+    case unknownKey(String)
+    case invalidValue(String, String)
+}
+
+extension ConfigError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .unknownKey(let key): return "unknown config key '\(key)'"
+        case .invalidValue(let key, let reason): return "invalid value for '\(key)': \(reason)"
+        }
+    }
+}
+
+/// `~/.blowtorch/config.json`. The daemon reads it once, then reloads when the
+/// file's modification time changes.
+public struct TorchConfig: Codable, Equatable, Sendable {
+    public static let currentVersion = 1
+
+    public var version: Int
+    public var defaultFormat: String
+    public var defaultNozzle: String
+    public var damperSeconds: Double
+    public var rssCeilingBytes: Int
+    public var blockAds: Bool
+    public var preheat: Bool
+    public var verbs: [String: JSONObject]
+
+    public enum CodingKeys: String, CodingKey {
+        case version
+        case defaultFormat = "default_format"
+        case defaultNozzle = "default_nozzle"
+        case damperSeconds = "damper_seconds"
+        case rssCeilingBytes = "rss_ceiling_bytes"
+        case blockAds = "block_ads"
+        case preheat
+        case verbs
+    }
+
+    public init(
+        version: Int = TorchConfig.currentVersion,
+        defaultFormat: String = "json",
+        defaultNozzle: String = "default",
+        damperSeconds: Double = 600,
+        rssCeilingBytes: Int = 20 * 1024 * 1024,
+        blockAds: Bool = true,
+        preheat: Bool = true,
+        verbs: [String: JSONObject] = [:]
+    ) {
+        self.version = version
+        self.defaultFormat = defaultFormat
+        self.defaultNozzle = defaultNozzle
+        self.damperSeconds = damperSeconds
+        self.rssCeilingBytes = rssCeilingBytes
+        self.blockAds = blockAds
+        self.preheat = preheat
+        self.verbs = verbs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let defaults = TorchConfig()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decodeIfPresent(Int.self, forKey: .version) ?? defaults.version
+        defaultFormat = try container.decodeIfPresent(String.self, forKey: .defaultFormat) ?? defaults.defaultFormat
+        defaultNozzle = try container.decodeIfPresent(String.self, forKey: .defaultNozzle) ?? defaults.defaultNozzle
+        damperSeconds = try container.decodeIfPresent(Double.self, forKey: .damperSeconds) ?? defaults.damperSeconds
+        rssCeilingBytes = try container.decodeIfPresent(Int.self, forKey: .rssCeilingBytes) ?? defaults.rssCeilingBytes
+        blockAds = try container.decodeIfPresent(Bool.self, forKey: .blockAds) ?? defaults.blockAds
+        preheat = try container.decodeIfPresent(Bool.self, forKey: .preheat) ?? defaults.preheat
+        verbs = try container.decodeIfPresent([String: JSONObject].self, forKey: .verbs) ?? defaults.verbs
+    }
+
+    public static let allowedFormats: Set<String> = [
+        "json", "ndjson", "markdown", "text", "outline", "human",
+    ]
+
+    public var jsonObject: JSONObject {
+        [
+            "version": .int(version),
+            "default_format": .string(defaultFormat),
+            "default_nozzle": .string(defaultNozzle),
+            "damper_seconds": .double(damperSeconds),
+            "rss_ceiling_bytes": .int(rssCeilingBytes),
+            "block_ads": .bool(blockAds),
+            "preheat": .bool(preheat),
+            "verbs": .object(verbs.mapValues(JSONValue.object)),
+        ]
+    }
+
+    public func value(for key: String) throws -> JSONValue {
+        switch key {
+        case "version": return .int(version)
+        case "default_format": return .string(defaultFormat)
+        case "default_nozzle": return .string(defaultNozzle)
+        case "damper_seconds": return .double(damperSeconds)
+        case "rss_ceiling_bytes": return .int(rssCeilingBytes)
+        case "block_ads": return .bool(blockAds)
+        case "preheat": return .bool(preheat)
+        case "verbs": return .object(verbs.mapValues(JSONValue.object))
+        default:
+            guard key.hasPrefix("verbs.") else { throw ConfigError.unknownKey(key) }
+            let path = key.split(separator: ".").map(String.init)
+            guard path.count >= 2, let verb = path.dropFirst().first,
+                  let root = verbs[verb]
+            else { throw ConfigError.unknownKey(key) }
+            if path.count == 2 { return .object(root) }
+            guard let value = Self.lookup(root, path: Array(path.dropFirst(2))) else {
+                throw ConfigError.unknownKey(key)
+            }
+            return value
+        }
+    }
+
+    public mutating func set(_ value: JSONValue, for key: String) throws {
+        switch key {
+        case "version":
+            throw ConfigError.invalidValue(key, "read-only")
+        case "default_format":
+            guard let text = value.stringValue, Self.allowedFormats.contains(text) else {
+                throw ConfigError.invalidValue(key, "expected one of \(Self.allowedFormats.sorted().joined(separator: ", "))")
+            }
+            defaultFormat = text
+        case "default_nozzle":
+            guard let text = value.stringValue, !text.isEmpty else {
+                throw ConfigError.invalidValue(key, "expected a non-empty string")
+            }
+            defaultNozzle = text
+        case "damper_seconds":
+            guard let number = value.doubleValue, number > 0 else {
+                throw ConfigError.invalidValue(key, "expected a positive number of seconds")
+            }
+            damperSeconds = number
+        case "rss_ceiling_bytes":
+            guard let number = value.intValue, number > 0 else {
+                throw ConfigError.invalidValue(key, "expected a positive byte count")
+            }
+            rssCeilingBytes = number
+        case "block_ads":
+            guard let flag = value.boolValue else {
+                throw ConfigError.invalidValue(key, "expected true or false")
+            }
+            blockAds = flag
+        case "preheat":
+            guard let flag = value.boolValue else {
+                throw ConfigError.invalidValue(key, "expected true or false")
+            }
+            preheat = flag
+        case "verbs":
+            guard let object = value.objectValue else {
+                throw ConfigError.invalidValue(key, "expected an object")
+            }
+            verbs = object.compactMapValues(\.objectValue)
+        default:
+            guard key.hasPrefix("verbs.") else { throw ConfigError.unknownKey(key) }
+            let path = key.split(separator: ".").map(String.init)
+            guard path.count >= 2 else { throw ConfigError.unknownKey(key) }
+            let verb = path[1]
+            if path.count == 2 {
+                guard let object = value.objectValue else {
+                    throw ConfigError.invalidValue(key, "expected an object")
+                }
+                verbs[verb] = object
+            } else {
+                var root = verbs[verb] ?? [:]
+                Self.insert(value, into: &root, path: Array(path.dropFirst(2)))
+                verbs[verb] = root
+            }
+        }
+    }
+
+    private static func lookup(_ object: JSONObject, path: [String]) -> JSONValue? {
+        guard let head = path.first else { return .object(object) }
+        guard let next = object[head] else { return nil }
+        if path.count == 1 { return next }
+        guard let child = next.objectValue else { return nil }
+        return lookup(child, path: Array(path.dropFirst()))
+    }
+
+    private static func insert(_ value: JSONValue, into object: inout JSONObject, path: [String]) {
+        guard let head = path.first else { return }
+        if path.count == 1 {
+            object[head] = value
+            return
+        }
+        var child = object[head]?.objectValue ?? [:]
+        insert(value, into: &child, path: Array(path.dropFirst()))
+        object[head] = .object(child)
+    }
+}
+
+public enum ConfigValueParser {
+    /// `tune set` accepts JSON scalars, falling back to the raw string. So
+    /// `true`, `600`, and `example.com` all do the obvious thing.
+    public static func parse(_ text: String) -> JSONValue {
+        if let data = text.data(using: .utf8),
+           let value = try? JSONDecoder().decode(JSONValue.self, from: data)
+        {
+            switch value {
+            case .null, .array, .object:
+                return .string(text)
+            default:
+                return value
+            }
+        }
+        return .string(text)
+    }
+}
