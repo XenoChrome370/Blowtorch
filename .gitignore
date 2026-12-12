@@ -1,0 +1,37 @@
+# Xcode
+*.xcodeproj/*
+!*.xcodeproj/project.pbxproj
+!*.xcodeproj/xcshareddata/
+*.xcworkspace/
+DerivedData/
+xcuserdata/
+*.moved-aside
+*.xcuserstate
+
+# Distribution
+build/
+dist/
+*.xcarchive
+*.dmg
+*.pkg
+
+# Rust
+rust/target/
+Blowtorch/Bridging/Generated/
+**/*.rs.bk
+
+# macOS
+.DS_Store
+*.swp
+*~
+
+# IDE
+.idea/
+.vscode/
+.cursor/
+
+# Env / secrets
+.env
+.env.*
+
+.derivedData/

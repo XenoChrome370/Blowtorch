@@ -1,0 +1,27 @@
+[package]
+name = "blowtorch_core"
+version = "0.1.0"
+edition = "2021"
+description = "Build-time EasyList to WebKit content-rule compiler for Blowtorch"
+license = "MIT"
+
+[lib]
+name = "blowtorch_core"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "compile_blocklist"
+path = "src/bin/compile_blocklist.rs"
+
+[dependencies]
+
+[dev-dependencies]
+regex = "1"
+serde_json = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+strip = true
+panic = "abort"

@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Verify version survives generation
+        run: |
+          version="$(xcodebuild -project Blowtorch.xcodeproj -target Blowtorch -configuration Release -showBuildSettings 2>/dev/null \
+            | awk -F' = ' '/^[[:space:]]*MARKETING_VERSION = / { print $2; exit }')"
+          echo "MARKETING_VERSION=$version"
+          test "$version" = "1.4.5"
+
+      - name: Swift unit tests
+        run: |
+          xcodebuild test \
+            -project Blowtorch.xcodeproj \
+            -scheme Blowtorch \
+            -configuration Debug \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Rust compiler tests
+        run: cargo test --locked --manifest-path rust/Cargo.toml
