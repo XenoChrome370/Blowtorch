@@ -38,7 +38,12 @@ extension Daemon {
                 haveBase = true
             }
 
-            let check = await ConditionalProbe.check(url: url, validators: session.validators)
+            // A mocked or locally restored document has no network response to
+            // revalidate; compare against the live DOM instead of probing.
+            let localOnly = session.lastDocumentSource != "network"
+            let check: ChangeCheck = localOnly
+                ? .unknown
+                : await ConditionalProbe.check(url: url, validators: session.validators)
             if case .unchanged(let kind) = check, haveBase {
                 ash.append([
                     "event": .string("flicker"),
@@ -63,14 +68,23 @@ extension Daemon {
                 return Wire.success(fields)
             }
 
-            let probe = Task { await TimingProbe.measure(url) }
-            let outcome = await session.navigate(.reload, timeout: timeout)
-            session.recordNetworkTiming(await probe.value)
-            if let outcome, let failure = outcome.failure {
-                return failureResponse(failure, timeoutSeconds: timeout)
+            let document: BeamDocument
+            let finalURL: String
+            if localOnly || check == .unreachable {
+                // Probe failed or the page never came from the network: the
+                // already-loaded DOM is the local truth. No page failure here.
+                document = await session.extractBeam()
+                finalURL = (session.webView.url ?? url).absoluteString
+            } else {
+                let probe = Task { await TimingProbe.measure(url) }
+                let outcome = await session.navigate(.reload, timeout: timeout)
+                session.recordNetworkTiming(await probe.value)
+                if let outcome, let failure = outcome.failure {
+                    return failureResponse(failure, timeoutSeconds: timeout)
+                }
+                document = await session.extractBeam()
+                finalURL = (session.webView.url ?? url).absoluteString
             }
-            let document = await session.extractBeam()
-            let finalURL = (session.webView.url ?? url).absoluteString
             ember.store(document, url: finalURL, title: session.title, nozzle: session.nozzleName)
             let changes = Flicker.diff(old: baseBlocks, new: document.blocks)
             var fields = changes.jsonFields

@@ -132,6 +132,8 @@ public final class TorchSession: NSObject {
     public private(set) var lastResponseHeaders: [String: String] = [:]
     public private(set) var lastActionBlock: String?
     public private(set) var lastNetworkTiming: NetworkTiming?
+    /// Where the current document came from: "network", "mock", or "ember".
+    public private(set) var lastDocumentSource: String = "network"
 
     /// Refractory / Flue state attached by the daemon after construction.
     public var ceilings: TemperCeilings
@@ -209,6 +211,7 @@ public final class TorchSession: NSObject {
         preheat: Bool
     ) async -> IgniteOutcome {
         currentURL = url
+        lastDocumentSource = "network"
         title = ""
         status = nil
         NavigationPreheat.shared.expect(url, enabled: preheat)
@@ -454,6 +457,7 @@ public final class TorchSession: NSObject {
     /// Load HTML with a base URL, used by thaw and for Flue mocks.
     public func loadHTML(_ html: String, baseURL: URL, timeout: TimeInterval) async {
         currentURL = baseURL
+        lastDocumentSource = "mock"
         title = ""
         status = nil
         beginNavigation(timeout: timeout)

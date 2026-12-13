@@ -251,13 +251,16 @@ public struct HttpValidators: Equatable, Sendable {
 public enum ChangeCheck: Equatable, Sendable {
     case unchanged(checked: String)
     case changed(checked: String)
+    /// No validators were available, so no conditional request was warranted.
     case unknown
+    /// The conditional request itself failed; the caller can fall back locally.
+    case unreachable
 
     public var state: String {
         switch self {
         case .unchanged: return "unchanged"
         case .changed: return "changed"
-        case .unknown: return "unknown"
+        case .unknown, .unreachable: return "unknown"
         }
     }
 }
@@ -285,7 +288,7 @@ public enum ConditionalProbe {
             }
             return .changed(checked: kind)
         } catch {
-            return .unknown
+            return .unreachable
         }
     }
 }
