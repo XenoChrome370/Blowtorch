@@ -38,6 +38,8 @@ Package.swift
 Sources/
   BlowtorchProtocol/   request/response types, NDJSON codec, config types, paths
   BlowtorchCore/       off-screen WKWebView host, blocklist, preheat, daemon
+    Daemon/            lifecycle + request dispatch, plus one extension file per
+                       verb family (Beam, Actions, Nozzle, Ash, Quench, …)
   blowtorchd/          resident daemon executable
   bt/                  CLI executable (never links WebKit)
 Tests/
