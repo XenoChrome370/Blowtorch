@@ -87,7 +87,7 @@ extension Daemon {
         }
 
         if let current {
-            _ = snuff(WireRequest(verb: "snuff", arguments: [current]))
+            _ = await snuff(WireRequest(verb: "snuff", arguments: [current]))
         }
         log.info("ash replay \(sessionID): \(executed) step(s)")
         return Wire.success([

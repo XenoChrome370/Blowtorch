@@ -266,7 +266,7 @@ public final class Daemon {
         case "ignite":
             return await ignite(request)
         case "snuff":
-            return snuff(request)
+            return await snuff(request)
         case "ps":
             return listSessions()
         case "assay":

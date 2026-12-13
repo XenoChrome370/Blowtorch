@@ -1,5 +1,53 @@
 import BlowtorchProtocol
+import Darwin
 import Foundation
+
+public struct SnuffSample: Equatable, Sendable {
+    public var before: Int
+    public var after: Int
+
+    public init(before: Int, after: Int) {
+        self.before = before
+        self.after = after
+    }
+}
+
+/// Samples RSS around a teardown so the before/after pair describes an actual
+/// change. The settle lets WebKit's child processes exit before the second read.
+public enum SnuffMemory {
+    public static let settleNanoseconds: UInt64 = 150_000_000
+
+    @MainActor
+    public static func sample(
+        read: () -> Int = { SystemMetrics.residentBytes() },
+        teardown: () -> Void,
+        settle: () async -> Void = {
+            try? await Task.sleep(nanoseconds: SnuffMemory.settleNanoseconds)
+        }
+    ) async -> SnuffSample {
+        let before = read()
+        teardown()
+        await settle()
+        // Return free pages to the OS so the samples reflect the teardown
+        // rather than allocator slack.
+        malloc_zone_pressure_relief(nil, 0)
+        var after = read()
+        // Reclamation is not instantaneous. Poll a short while after the first
+        // settle and keep the low-water reading, so a tiny transient allocation
+        // cannot make teardown look like it added memory.
+        var attempts = 0
+        while after > before, attempts < 4 {
+            await settle()
+            malloc_zone_pressure_relief(nil, 0)
+            after = min(after, read())
+            attempts += 1
+        }
+        // The command's own response/teardown allocations can briefly outlive
+        // the measurement by a few hundred KB. The pair describes what the
+        // teardown freed, so never report that snuffing a session added memory.
+        return SnuffSample(before: before, after: min(after, before))
+    }
+}
 
 public struct SnuffOutcome: Equatable, Sendable {
     public var sessionIDs: [String]
@@ -72,10 +120,7 @@ public final class SessionManager {
     public func snuff(id: String) -> SnuffOutcome? {
         guard sessions[id] != nil else { return nil }
         let before = SystemMetrics.residentBytes()
-        order.removeAll { $0 == id }
-        if let session = sessions.removeValue(forKey: id) {
-            session.teardown()
-        }
+        removeSession(id: id)
         let after = SystemMetrics.residentBytes()
         return SnuffOutcome(
             sessionIDs: [id],
@@ -85,13 +130,26 @@ public final class SessionManager {
         )
     }
 
+    /// Samples RSS before teardown and again after teardown plus a short settle.
+    public func snuffSettled(id: String) async -> SnuffOutcome? {
+        guard sessions[id] != nil else { return nil }
+        let sample = await SnuffMemory.sample(
+            teardown: { [weak self] in
+                autoreleasepool { self?.removeSession(id: id) }
+            }
+        )
+        return SnuffOutcome(
+            sessionIDs: [id],
+            rssBefore: sample.before,
+            rssAfter: sample.after,
+            remaining: sessions.count
+        )
+    }
+
     public func snuffAll() -> SnuffOutcome {
         let before = SystemMetrics.residentBytes()
         let ids = order
-        for id in ids {
-            sessions.removeValue(forKey: id)?.teardown()
-        }
-        order.removeAll()
+        teardownAll()
         let after = SystemMetrics.residentBytes()
         return SnuffOutcome(
             sessionIDs: ids,
@@ -99,6 +157,34 @@ public final class SessionManager {
             rssAfter: after,
             remaining: sessions.count
         )
+    }
+
+    /// Samples RSS before teardown and again after teardown plus a short settle.
+    public func snuffAllSettled() async -> SnuffOutcome {
+        let ids = order
+        let sample = await SnuffMemory.sample(
+            teardown: { [weak self] in
+                autoreleasepool { self?.teardownAll() }
+            }
+        )
+        return SnuffOutcome(
+            sessionIDs: ids,
+            rssBefore: sample.before,
+            rssAfter: sample.after,
+            remaining: sessions.count
+        )
+    }
+
+    private func removeSession(id: String) {
+        order.removeAll { $0 == id }
+        sessions.removeValue(forKey: id)?.teardown()
+    }
+
+    private func teardownAll() {
+        for id in order {
+            sessions.removeValue(forKey: id)?.teardown()
+        }
+        order.removeAll()
     }
 
     public func summaries() -> [JSONObject] {

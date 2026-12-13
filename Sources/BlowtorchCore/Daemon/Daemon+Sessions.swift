@@ -149,18 +149,21 @@ extension Daemon {
         return Wire.success(fields)
     }
 
-    func snuff(_ request: WireRequest) -> JSONObject {
+    func snuff(_ request: WireRequest) async -> JSONObject {
         let dry = request.options["dry"]?.boolValue ?? false
         let all = request.options["all"]?.boolValue ?? false
         let confirmed = request.options["yes"]?.boolValue ?? false
 
         if all {
             if dry {
+                // Nothing is torn down, so both samples describe the same idle
+                // process; report one reading rather than implying a delta.
+                let rss = SystemMetrics.residentBytes()
                 return Wire.success([
                     "applied": .bool(false),
                     "snuffed": .array(sessions.sessionIDs().map(JSONValue.string)),
-                    "rss_before": .int(SystemMetrics.residentBytes()),
-                    "rss_after": .int(SystemMetrics.residentBytes()),
+                    "rss_before": .int(rss),
+                    "rss_after": .int(rss),
                     "pages_surviving": .int(sessions.count),
                 ])
             }
@@ -171,7 +174,7 @@ extension Daemon {
                     hint: "bt snuff --all --yes"
                 )
             }
-            let outcome = sessions.snuffAll()
+            let outcome = await sessions.snuffAllSettled()
             var fields = outcome.jsonObject
             fields["applied"] = .bool(true)
             log.info("snuffed all sessions: \(outcome.sessionIDs.count)")
@@ -189,16 +192,17 @@ extension Daemon {
                     hint: "bt ps"
                 )
             }
+            let rss = SystemMetrics.residentBytes()
             return Wire.success([
                 "applied": .bool(false),
                 "session": .string(id),
                 "snuffed": .array([.string(id)]),
-                "rss_before": .int(SystemMetrics.residentBytes()),
-                "rss_after": .int(SystemMetrics.residentBytes()),
+                "rss_before": .int(rss),
+                "rss_after": .int(rss),
                 "pages_surviving": .int(sessions.count),
             ])
         }
-        guard let outcome = sessions.snuff(id: id) else {
+        guard let outcome = await sessions.snuffSettled(id: id) else {
             return Wire.failure(.notFound, message: "no session \(id)", hint: "bt ps")
         }
         var fields = outcome.jsonObject
