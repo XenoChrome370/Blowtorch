@@ -65,6 +65,9 @@ final class WireTests: XCTestCase {
         XCTAssertEqual(ErrorCode.daemonUnavailable.exitCode, .daemonUnavailable)
         XCTAssertEqual(ErrorCode.blockNotFound.exitCode, .notFound)
         XCTAssertEqual(ErrorCode.internalError.exitCode, .internalError)
+        XCTAssertEqual(ErrorCode.scriptError.exitCode, .pageFailure)
+        XCTAssertEqual(ErrorCode.nozzleNotFound.exitCode, .notFound)
+        XCTAssertEqual(ErrorCode.archiveInvalid.exitCode, .usage)
     }
 
     func testRequestRoundTrip() throws {
@@ -124,5 +127,14 @@ final class PathTests: XCTestCase {
         XCTAssertEqual(paths.root.path, "/tmp/torch")
         XCTAssertEqual(paths.socket.path, "/tmp/torch/run/torch.sock")
         XCTAssertEqual(paths.config.path, "/tmp/torch/config.json")
+    }
+
+    func testPhaseThreeAndFourPaths() {
+        let paths = BlowtorchPaths(root: URL(fileURLWithPath: "/tmp/torch"))
+        XCTAssertEqual(paths.nozzlesDirectory.path, "/tmp/torch/nozzles")
+        XCTAssertEqual(paths.bundlesDirectory.path, "/tmp/torch/bundles")
+        XCTAssertEqual(paths.keysDirectory.path, "/tmp/torch/keys")
+        XCTAssertEqual(paths.ashLog.path, "/tmp/torch/ash.jsonl")
+        XCTAssertEqual(paths.nozzleDirectory("research").path, "/tmp/torch/nozzles/research")
     }
 }

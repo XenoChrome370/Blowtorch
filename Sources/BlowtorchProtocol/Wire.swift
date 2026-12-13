@@ -27,14 +27,22 @@ public enum ErrorCode: String, Sendable, CaseIterable {
     case assayFailed = "assay_failed"
     case daemonBusy = "daemon_busy"
     case timeout
+    case scriptError = "script_error"
+    case nozzleNotFound = "nozzle_not_found"
+    case archiveInvalid = "archive_invalid"
+    case downloadDenied = "download_denied"
+    case robotsDisallowed = "robots_disallowed"
+    case queueFull = "queue_full"
+    case quenchInvalid = "quench_invalid"
 
     public var exitCode: ExitCode {
         switch self {
-        case .badArguments: return .usage
-        case .pageFailure, .timeout: return .pageFailure
-        case .notFound, .blockNotFound: return .notFound
+        case .badArguments, .archiveInvalid, .quenchInvalid: return .usage
+        case .pageFailure, .timeout, .scriptError: return .pageFailure
+        case .notFound, .blockNotFound, .nozzleNotFound: return .notFound
         case .temperCeiling: return .temperCeiling
-        case .policyRefused, .daemonBusy: return .policyRefused
+        case .policyRefused, .daemonBusy, .downloadDenied, .robotsDisallowed, .queueFull:
+            return .policyRefused
         case .daemonUnavailable: return .daemonUnavailable
         case .interrupted: return .interrupted
         case .internalError, .assayFailed: return .internalError
@@ -152,5 +160,6 @@ public struct WireRequest: Equatable, Sendable {
 }
 
 public enum BlowtorchVersion {
-    public static let current = "0.3.0"
+    /// The CLI contract (NDJSON schema, exit codes, verb set) is frozen at 1.0.
+    public static let current = "1.0.0"
 }

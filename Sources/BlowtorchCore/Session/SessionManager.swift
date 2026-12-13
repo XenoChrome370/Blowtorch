@@ -37,7 +37,12 @@ public final class SessionManager {
         blockAds: Bool,
         contentRules: ContentRuleStore,
         preheat: Bool,
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        nozzle: NozzleIdentity? = nil,
+        nozzleName: String = "default",
+        blue: Bool = false,
+        ceilings: TemperCeilings = TemperCeilings(),
+        mockHTML: String? = nil
     ) async -> IgniteOutcome {
         let id = Self.newID(existing: sessions.keys)
         let session = TorchSession(
@@ -45,11 +50,21 @@ public final class SessionManager {
             url: url,
             privateBrowsing: privateBrowsing,
             blockAds: blockAds,
-            contentRules: contentRules
+            contentRules: contentRules,
+            nozzle: nozzle,
+            nozzleName: nozzleName,
+            blue: blue,
+            ceilings: ceilings
         )
         sessions[id] = session
         order.append(id)
-        let outcome = await session.load(url, timeout: timeout, preheat: preheat)
+        let outcome: IgniteOutcome
+        if let mockHTML {
+            await session.loadHTML(mockHTML, baseURL: url, timeout: timeout)
+            outcome = session.outcome
+        } else {
+            outcome = await session.load(url, timeout: timeout, preheat: preheat)
+        }
         lastTextMs = outcome.timing.textMs
         return outcome
     }
@@ -91,6 +106,10 @@ public final class SessionManager {
     }
 
     public func session(id: String) -> TorchSession? { sessions[id] }
+
+    public func session(forNozzle name: String) -> TorchSession? {
+        order.compactMap { sessions[$0] }.first { $0.nozzleName == name }
+    }
 
     public func sessionIDs() -> [String] { order }
 

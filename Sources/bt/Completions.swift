@@ -34,7 +34,16 @@ public enum Completions {
                 help) COMPREPLY=( $(compgen -W "$verbs" -- "$cur") ) ;;
                 logs) COMPREPLY=( $(compgen -W "--follow --lines" -- "$cur") ) ;;
                 snuff) COMPREPLY=( $(compgen -W "--all --yes --dry" -- "$cur") ) ;;
-                ignite) COMPREPLY=( $(compgen -W "--private --no-block" -- "$cur") ) ;;
+                ignite) COMPREPLY=( $(compgen -W "--private --no-block --nozzle --blue" -- "$cur") ) ;;
+                nozzle) COMPREPLY=( $(compgen -W "list create info rm --blue --user-agent --proxy --header" -- "$cur") ) ;;
+                cookies) COMPREPLY=( $(compgen -W "list get set delete --domain --path --secure" -- "$cur") ) ;;
+                storage) COMPREPLY=( $(compgen -W "list get set delete --area" -- "$cur") ) ;;
+                fume) COMPREPLY=( $(compgen -W "--profile --cookies --storage --cache --ember --dry" -- "$cur") ) ;;
+                spark) COMPREPLY=( $(compgen -W "--allow-net --timeout" -- "$cur") ) ;;
+                solder) COMPREPLY=( $(compgen -W "--to" -- "$cur") ) ;;
+                headers) COMPREPLY=( $(compgen -W "--reveal" -- "$cur") ) ;;
+                export-nozzle) COMPREPLY=( $(compgen -W "--to" -- "$cur") ) ;;
+                import-nozzle) COMPREPLY=( $(compgen -W "--as" -- "$cur") ) ;;
             esac
             COMPREPLY+=( $(compgen -W "--json --format --quiet --no-color --timeout --yes --dry" -- "$cur") )
         }
@@ -58,7 +67,16 @@ public enum Completions {
                 help) _describe 'verb' verbs ;;
                 logs) _values 'flag' --follow --lines ;;
                 snuff) _values 'flag' --all --yes --dry ;;
-                ignite) _values 'flag' --private --no-block ;;
+                ignite) _values 'flag' --private --no-block --nozzle --blue ;;
+                nozzle) _values 'action' list create info rm --blue --user-agent --proxy --header ;;
+                cookies) _values 'action' list get set delete --domain --path --secure ;;
+                storage) _values 'action' list get set delete --area ;;
+                fume) _values 'flag' --profile --cookies --storage --cache --ember --dry ;;
+                spark) _values 'flag' --allow-net --timeout ;;
+                solder) _values 'flag' --to ;;
+                headers) _values 'flag' --reveal ;;
+                export-nozzle) _values 'flag' --to ;;
+                import-nozzle) _values 'flag' --as ;;
             esac
             _values 'global flag' --json --format --quiet --no-color --timeout --yes --dry
         }
@@ -74,13 +92,16 @@ public enum Completions {
             )
         }
         lines.append("complete -c bt -n '__fish_seen_subcommand_from tune' -a 'get set list reset'")
+        lines.append("complete -c bt -n '__fish_seen_subcommand_from nozzle' -a 'list create info rm'")
+        lines.append("complete -c bt -n '__fish_seen_subcommand_from cookies' -a 'list get set delete'")
+        lines.append("complete -c bt -n '__fish_seen_subcommand_from storage' -a 'list get set delete'")
         lines.append(
             "complete -c bt -n '__fish_seen_subcommand_from completions' -a '\(shells.joined(separator: " "))'"
         )
-        for flag in ["--json", "--quiet", "--no-color", "--yes", "--dry", "--follow"] {
+        for flag in ["--json", "--quiet", "--no-color", "--yes", "--dry", "--follow", "--blue", "--allow-net", "--reveal", "--secure", "--profile", "--cookies", "--storage", "--cache", "--ember"] {
             lines.append("complete -c bt -l \(String(flag.dropFirst(2)))")
         }
-        for flag in ["--format", "--timeout", "--lines"] {
+        for flag in ["--format", "--timeout", "--lines", "--nozzle", "--to", "--as", "--area", "--domain", "--path", "--user-agent", "--proxy", "--header"] {
             lines.append("complete -c bt -l \(String(flag.dropFirst(2))) -r")
         }
         return lines.joined(separator: "\n")

@@ -53,9 +53,42 @@ public struct BlowtorchPaths: Equatable, Sendable {
         root.appendingPathComponent("looks", isDirectory: true)
     }
 
+    public var nozzlesDirectory: URL {
+        root.appendingPathComponent("nozzles", isDirectory: true)
+    }
+
+    public var bundlesDirectory: URL {
+        root.appendingPathComponent("bundles", isDirectory: true)
+    }
+
+    public var quenchedDirectory: URL {
+        root.appendingPathComponent("quenched", isDirectory: true)
+    }
+
+    public var downloadsDirectory: URL {
+        root.appendingPathComponent("downloads", isDirectory: true)
+    }
+
+    public var keysDirectory: URL {
+        root.appendingPathComponent("keys", isDirectory: true)
+    }
+
+    /// The audit trail every spark and (from Phase 5) navigation appends to.
+    public var ashLog: URL {
+        root.appendingPathComponent("ash.jsonl")
+    }
+
+    public func nozzleDirectory(_ name: String) -> URL {
+        nozzlesDirectory.appendingPathComponent(name, isDirectory: true)
+    }
+
     public func createDirectories() throws {
         let manager = FileManager.default
-        for directory in [root, runDirectory, cacheDirectory, emberDirectory, looksDirectory] {
+        for directory in [
+            root, runDirectory, cacheDirectory, emberDirectory, looksDirectory,
+            nozzlesDirectory, bundlesDirectory, keysDirectory, quenchedDirectory,
+            downloadsDirectory,
+        ] {
             try manager.createDirectory(at: directory, withIntermediateDirectories: true)
             try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
         }

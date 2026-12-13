@@ -225,6 +225,11 @@ phase decides whether Blowtorch is usable, so it gets built before anything clev
 
 ### Phase 3 — Spark, Solder, Fume (v0.4)
 
+> **Status: complete.** `spark` (alias `eval`) runs a capped expression with the
+> no-net guard and appends to Ash; `solder` writes a deterministic bundle with a
+> sorted SHA-256 manifest; `fume` previews and clears cookies, storage, cache, and
+> ember per nozzle or profile.
+
 - **Spark** — run one JavaScript expression in a live page and return the result as JSON.
   Wall-clock and CPU capped (default 250 ms), no network side effects unless
   `--allow-net`, and every spark is logged to **Ash** with its duration.
@@ -235,6 +240,11 @@ phase decides whether Blowtorch is usable, so it gets built before anything clev
   a whole profile, with a preview (`--dry`) that lists exactly what would be destroyed.
 
 ### Phase 4 — Nozzle, Blue flame (v0.5)
+
+> **Status: complete.** Nozzles are directories keyed to per-identity WebKit data
+> stores; `--nozzle none` and `--blue` use fresh in-memory stores. `export-nozzle`
+> / `import-nozzle` sign an Ed25519 archive; `cookies`, `storage`, and `headers`
+> expose and repair an identity, with sensitive headers redacted by default.
 
 A torch with one nozzle does one job. An agent fleet needs several, cleanly.
 
@@ -257,6 +267,11 @@ A torch with one nozzle does one job. An agent fleet needs several, cleanly.
 
 ### Phase 5 — Flicker and Ash (v0.6)
 
+> **Status: complete.** `flicker` diffs beams at word-token granularity after a
+> conditional ETag/Last-Modified pre-check; `ash tail|stats|replay` reads and
+> replays the audit trail that now records navigations, actions, sparks, fetches,
+> solder bundles, quench/thaw, and temper breaches.
+
 This is where Blowtorch stops being a page-fetcher and becomes a *monitor* an agent can
 trust to be quiet.
 
@@ -273,6 +288,13 @@ trust to be quiet.
   fresh nozzle. Regressions become reproducible bug reports instead of anecdotes.
 
 ### Phase 6 — Temper, Quench, Refractory (v0.7)
+
+> **Status: complete.** `--rss/--cpu/--wall` ceilings fail with exit 4; `quench`
+> freezes a session to `quenched/` and `thaw` restores it; refractory adds a
+> global queue, per-host spacing, `robots.txt`, and a download deny; `gauge`
+> reports the thermal state; `flue` blocks sub-resources and mocks the main
+> document; and `fetch` is the recorded download exception. RSS/CPU are
+> process-wide because WebKit isolates pages in child processes.
 
 A torch that will not be aimed by a hundred parallel agents needs a governor, not an
 outage.
@@ -300,6 +322,11 @@ outage.
 
 ### Phase 7 — Torchlight and Flame graph (v0.8)
 
+> **Status: complete.** `flame` emits DNS/connect/TLS/TTFB/DOM/text phase timings
+> (network phases from a `URLSessionTaskMetrics` probe); `watch` streams the beam
+> to the terminal; `run` executes `.btl` scripts as NDJSON with line-numbered
+> failures.
+
 - **Flame graph** — real phase timings per navigation (DNS / connect / TLS / TTFB /
   first-byte-to-text / DOM ready / settled), emitted as JSON that an agent can read and a
   human can plot. No Safari Web Inspector needed, no trace file format to learn.
@@ -325,6 +352,13 @@ outage.
   printed as NDJSON so it can be piped to `jq`.
 
 ### Phase 8 — v1.0, Distribution and agent surface
+
+> **Status: complete except signing/notarization.** `bt mcp` serves MCP over stdio
+> with `ignite`, `beam`, `click`, `flicker`, and `snuff`; typed Python and
+> TypeScript SDKs wrap the CLI; the contract is frozen at 1.0.0. The universal
+> binary, DMG, and Homebrew cask are templated; signing and notarization need
+> Developer ID credentials and are run by `scripts/package.sh` /
+> `scripts/notarize.sh`.
 
 - Signed and notarized universal binary; `brew install --cask blowtorch` from a tap.
 - **MCP server** — `bt mcp` speaks Model Context Protocol over stdio, exposing `ignite`,

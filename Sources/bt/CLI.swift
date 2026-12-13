@@ -21,32 +21,36 @@ public enum CLI {
             return ExitCode.internalError.rawValue
         }
 
-        let format = invocation.global.effectiveFormat(stdoutIsTTY: stdoutIsTTY)
+        var normalized = invocation
+        if let verb = normalized.verb {
+            normalized.verb = CommandTable.canonical(verb)
+        }
+        let format = normalized.global.effectiveFormat(stdoutIsTTY: stdoutIsTTY)
 
-        if invocation.versionRequested {
+        if normalized.versionRequested {
             print("bt \(BlowtorchVersion.current)")
             return ExitCode.ok.rawValue
         }
-        if invocation.helpRequested {
-            print(Help.text(for: invocation.verb))
+        if normalized.helpRequested {
+            print(Help.text(for: normalized.verb))
             return ExitCode.ok.rawValue
         }
 
-        switch invocation.verb {
+        switch normalized.verb {
         case nil:
             print(Help.overview())
             return ExitCode.usage.rawValue
         case "help":
-            if let target = invocation.arguments.first, CommandTable.spec(for: target) == nil {
+            if let target = normalized.arguments.first, CommandTable.spec(for: target) == nil {
                 writeStderr(Help.text(for: target))
                 return ExitCode.usage.rawValue
             }
-            print(Help.text(for: invocation.arguments.first))
+            print(Help.text(for: normalized.arguments.first))
             return ExitCode.ok.rawValue
         case "completions":
-            return completions(invocation)
+            return completions(normalized)
         default:
-            return dispatch(invocation, paths: paths, format: format)
+            return dispatch(normalized, paths: paths, format: format, stdoutIsTTY: stdoutIsTTY)
         }
     }
 
@@ -55,7 +59,8 @@ public enum CLI {
     private static func dispatch(
         _ invocation: Invocation,
         paths: BlowtorchPaths,
-        format: OutputFormat
+        format: OutputFormat,
+        stdoutIsTTY: Bool
     ) -> Int32 {
         guard let verb = invocation.verb, CommandTable.spec(for: verb) != nil else {
             writeStderr("bt: unknown verb '\(invocation.verb ?? "")'\n\n" + Help.overview() + "\n")
@@ -65,7 +70,11 @@ public enum CLI {
         let defaultTimeout: TimeInterval
         switch verb {
         case "ignite", "goto", "back", "forward", "reload", "read": defaultTimeout = 40
-        case "assay", "calibrate", "look", "wait-for": defaultTimeout = 30
+        case "assay", "calibrate", "look", "wait-for", "flicker", "flame": defaultTimeout = 30
+        case "solder": defaultTimeout = 60
+        case "fume", "nozzle", "export-nozzle", "import-nozzle", "quench", "thaw", "ash", "gauge": defaultTimeout = 15
+        case "fetch": defaultTimeout = 60
+        case "cookies", "storage", "headers", "spark", "eval": defaultTimeout = 10
         default: defaultTimeout = 8
         }
         let timeout = invocation.global.timeout ?? defaultTimeout
@@ -84,8 +93,16 @@ public enum CLI {
                 return logs(invocation, paths: paths, format: format)
             case "calibrate":
                 return calibrate(client: client, invocation: invocation, format: format)
+            case "ash":
+                return ash(invocation, client: client, paths: paths, format: format)
+            case "watch":
+                return Watch.run(invocation, client: client, format: format)
+            case "run":
+                return ScriptRunner.run(invocation, client: client, format: format)
+            case "mcp":
+                return MCP.run(paths: paths)
             default:
-                let request = try makeRequest(invocation, verb: verb)
+                let request = try makeRequest(invocation, verb: verb, stdoutIsTTY: stdoutIsTTY)
                 let response = try client.send(request)
                 return emit(response, format: format)
             }
@@ -104,7 +121,11 @@ public enum CLI {
         }
     }
 
-    private static func makeRequest(_ invocation: Invocation, verb: String) throws -> WireRequest {
+    static func makeRequest(
+        _ invocation: Invocation,
+        verb: String,
+        stdoutIsTTY: Bool
+    ) throws -> WireRequest {
         var options: JSONObject = [:]
 
         switch verb {
@@ -116,6 +137,48 @@ public enum CLI {
             options["timeout_ms"] = .int(Int(timeout * 1000))
             if invocation.flag("--private") { options["private"] = .bool(true) }
             if invocation.flag("--no-block") { options["block_ads"] = .bool(false) }
+            if let nozzle = invocation.value("--nozzle") { options["nozzle"] = .string(nozzle) }
+            if invocation.flag("--blue") { options["blue"] = .bool(true) }
+            if let raw = invocation.value("--rss") {
+                guard let bytes = ArgumentParser.parseByteSize(raw) else {
+                    throw ParseError.message("--rss must look like 64mb or 67108864")
+                }
+                options["rss_bytes"] = .int(bytes)
+            }
+            if let raw = invocation.value("--cpu") {
+                guard let percent = ArgumentParser.parsePercent(raw) else {
+                    throw ParseError.message("--cpu must look like 10% or 25")
+                }
+                options["cpu_percent"] = .double(percent)
+            }
+            if let raw = invocation.value("--wall") {
+                guard let seconds = ArgumentParser.parseDuration(raw) else {
+                    throw ParseError.message("--wall must look like 8s")
+                }
+                options["wall_seconds"] = .double(seconds)
+            }
+            let blocks = invocation.repeated("--block")
+            if !blocks.isEmpty { options["block"] = .array(blocks.map(JSONValue.string)) }
+            let mocks = invocation.repeated("--mock").compactMap { raw -> JSONValue? in
+                guard let equals = raw.firstIndex(of: "=") else { return nil }
+                let pattern = String(raw[..<equals]).trimmingCharacters(in: .whitespaces)
+                let path = String(raw[raw.index(after: equals)...]).trimmingCharacters(in: .whitespaces)
+                guard !pattern.isEmpty, !path.isEmpty else { return nil }
+                return .object(["pattern": .string(pattern), "path": .string(path)])
+            }
+            if !mocks.isEmpty { options["mocks"] = .array(mocks) }
+            var headerMap: JSONObject = [:]
+            for raw in invocation.repeated("--header") {
+                if let colon = raw.firstIndex(of: ":") {
+                    let name = String(raw[..<colon]).trimmingCharacters(in: .whitespaces)
+                    let value = String(raw[raw.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+                    if !name.isEmpty { headerMap[name] = .string(value) }
+                }
+            }
+            if !headerMap.isEmpty { options["headers"] = .object(headerMap) }
+            if invocation.flag("--ignore-robots") { options["ignore_robots"] = .bool(true) }
+            let allow = invocation.repeated("--allow-download")
+            if !allow.isEmpty { options["allow_download"] = .array(allow.map(JSONValue.string)) }
             return WireRequest(verb: verb, arguments: [raw], options: options)
         case "snuff":
             options["dry"] = .bool(invocation.global.dry || invocation.flag("--dry"))
@@ -128,6 +191,7 @@ public enum CLI {
             guard let target = invocation.arguments.first else {
                 throw ParseError.message("\(verb) needs a session id or URL")
             }
+            if let nozzle = invocation.value("--nozzle") { options["nozzle"] = .string(nozzle) }
             if let raw = invocation.value("--max") {
                 guard let max = Int(raw), max > 0 else {
                     throw ParseError.message("--max must be a positive integer")
@@ -139,6 +203,9 @@ public enum CLI {
             }
             if invocation.flag("--refresh") {
                 options["refresh"] = .bool(true)
+            }
+            if let grep = invocation.value("--grep") {
+                options["grep"] = .string(grep)
             }
             return WireRequest(verb: verb, arguments: [target], options: options)
         case "find":
@@ -196,6 +263,110 @@ public enum CLI {
             options["all"] = .bool(invocation.flag("--all"))
             return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
         case "preheat":
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "spark":
+            guard invocation.arguments.count >= 2 else {
+                throw ParseError.message("spark needs a session id and an expression")
+            }
+            let timeout = invocation.global.timeout ?? 0.25
+            options["timeout_ms"] = .int(Int(timeout * 1000))
+            if invocation.flag("--allow-net") { options["allow_net"] = .bool(true) }
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "solder":
+            guard invocation.arguments.first != nil else {
+                throw ParseError.message("solder needs a session id")
+            }
+            if let to = invocation.value("--to") { options["to"] = .string(to) }
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "fume":
+            for (flag, key) in [
+                ("--cookies", "cookies"), ("--storage", "storage"),
+                ("--cache", "cache"), ("--ember", "ember"),
+            ] where invocation.flag(flag) {
+                options[key] = .bool(true)
+            }
+            if invocation.flag("--profile") { options["profile"] = .bool(true) }
+            options["dry"] = .bool(invocation.global.dry || invocation.flag("--dry"))
+            options["yes"] = .bool(invocation.global.yes)
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "nozzle":
+            if invocation.flag("--blue") { options["blue"] = .bool(true) }
+            if let ua = invocation.value("--user-agent") { options["user_agent"] = .string(ua) }
+            if let proxy = invocation.value("--proxy") { options["proxy"] = .string(proxy) }
+            if let header = invocation.value("--header") { options["header"] = .string(header) }
+            options["yes"] = .bool(invocation.global.yes)
+            options["dry"] = .bool(invocation.global.dry || invocation.flag("--dry"))
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "export-nozzle":
+            guard invocation.arguments.first != nil else {
+                throw ParseError.message("export-nozzle needs a nozzle name")
+            }
+            guard let to = invocation.value("--to") else {
+                throw ParseError.message("export-nozzle needs --to <path>")
+            }
+            options["to"] = .string(to)
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "import-nozzle":
+            guard invocation.arguments.first != nil else {
+                throw ParseError.message("import-nozzle needs an archive path")
+            }
+            if let name = invocation.value("--as") { options["as"] = .string(name) }
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "cookies":
+            if let domain = invocation.value("--domain") { options["domain"] = .string(domain) }
+            if let path = invocation.value("--path") { options["path"] = .string(path) }
+            if invocation.flag("--secure") { options["secure"] = .bool(true) }
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "storage":
+            if let area = invocation.value("--area") { options["area"] = .string(area) }
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "headers":
+            let requested = invocation.flag("--reveal")
+            let allowed = requested && (invocation.global.yes || stdoutIsTTY)
+            options["reveal"] = .bool(allowed)
+            options["reveal_requested"] = .bool(requested)
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "flicker":
+            guard invocation.arguments.first != nil else {
+                throw ParseError.message("flicker needs a session id")
+            }
+            if let since = invocation.value("--since") { options["since"] = .string(since) }
+            options["timeout_ms"] = .int(Int((invocation.global.timeout ?? 30) * 1000))
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "fetch":
+            guard invocation.arguments.first != nil else {
+                throw ParseError.message("fetch needs a URL")
+            }
+            guard let to = invocation.value("--to") else {
+                throw ParseError.message("fetch needs --to <path>")
+            }
+            options["to"] = .string(to)
+            if invocation.flag("--force") { options["force"] = .bool(true) }
+            if let nozzle = invocation.value("--nozzle") { options["nozzle"] = .string(nozzle) }
+            options["timeout_ms"] = .int(Int((invocation.global.timeout ?? 60) * 1000))
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "flame":
+            if invocation.flag("--recheck") { options["recheck"] = .bool(true) }
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "quench":
+            options["yes"] = .bool(invocation.global.yes)
+            options["dry"] = .bool(invocation.global.dry || invocation.flag("--dry"))
+            if let name = invocation.value("--as") { options["as"] = .string(name) }
+            if invocation.flag("--keep") { options["keep"] = .bool(true) }
+            var arguments = invocation.arguments
+            if invocation.flag("--drop") {
+                if let name = arguments.first {
+                    arguments = ["drop", name]
+                } else {
+                    throw ParseError.message("quench --drop needs a name")
+                }
+            }
+            return WireRequest(verb: verb, arguments: arguments, options: options)
+        case "thaw":
+            guard invocation.arguments.first != nil else {
+                throw ParseError.message("thaw needs a quench name")
+            }
+            if let nozzle = invocation.value("--nozzle") { options["nozzle"] = .string(nozzle) }
             return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
         default:
             return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
@@ -379,6 +550,97 @@ public enum CLI {
         }
     }
 
+    // MARK: - Ash
+
+    private static func ash(
+        _ invocation: Invocation,
+        client: DaemonClient,
+        paths: BlowtorchPaths,
+        format: OutputFormat
+    ) -> Int32 {
+        let action = invocation.arguments.first ?? "tail"
+        switch action {
+        case "replay":
+            do {
+                var options: JSONObject = [:]
+                options["dry"] = .bool(invocation.global.dry || invocation.flag("--dry"))
+                if let nozzle = invocation.value("--nozzle") { options["nozzle"] = .string(nozzle) }
+                let request = WireRequest(verb: "ash", arguments: invocation.arguments, options: options)
+                return emit(try client.send(request), format: format)
+            } catch let error as WireError {
+                return emit(Wire.failure(error), format: format)
+            } catch {
+                return emit(Wire.failure(.internalError, message: error.localizedDescription), format: format)
+            }
+        case "stats":
+            let events = AshReader.events(in: paths.ashLog, session: invocation.value("--session"))
+            return emit(
+                Wire.success([
+                    "stats": .object(AshReader.stats(events).jsonObject),
+                    "path": .string(paths.ashLog.path),
+                ]),
+                format: format
+            )
+        default:
+            let count = Int(invocation.value("--lines") ?? "") ?? 50
+            let session = invocation.value("--session")
+            let existing = readAsh(paths: paths, count: max(0, count), session: session)
+            outputAsh(existing, format: format)
+            guard invocation.flag("--follow") else {
+                return ExitCode.ok.rawValue
+            }
+            var offset = fileSize(paths.ashLog)
+            while true {
+                Thread.sleep(forTimeInterval: 0.3)
+                let size = fileSize(paths.ashLog)
+                guard size > offset else { continue }
+                guard let handle = try? FileHandle(forReadingFrom: paths.ashLog) else { continue }
+                defer { try? handle.close() }
+                try? handle.seek(toOffset: UInt64(offset))
+                let data = (try? handle.readToEnd()) ?? Data()
+                offset = size
+                guard let text = String(data: data, encoding: .utf8) else { continue }
+                let fresh = text
+                    .split(separator: "\n", omittingEmptySubsequences: true)
+                    .compactMap { try? NDJSON.decodeLine(String($0)) }
+                    .filter { session == nil || $0["session"]?.stringValue == session }
+                outputAsh(fresh, format: format)
+            }
+        }
+    }
+
+    private static func readAsh(paths: BlowtorchPaths, count: Int, session: String?) -> [JSONObject] {
+        guard let text = try? String(contentsOf: paths.ashLog, encoding: .utf8) else { return [] }
+        let events = text
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .compactMap { try? NDJSON.decodeLine(String($0)) }
+            .filter { session == nil || $0["session"]?.stringValue == session }
+        return Array(events.suffix(count))
+    }
+
+    private static func outputAsh(_ events: [JSONObject], format: OutputFormat) {
+        if format.isMachine {
+            for event in events {
+                if let line = try? NDJSON.encodeLineString(event) {
+                    writeStdout(line)
+                }
+            }
+            return
+        }
+        for event in events {
+            var parts: [String] = [event["ts"]?.stringValue ?? "", event["event"]?.stringValue ?? "?"]
+            for key in ["session", "verb", "url", "status", "added", "removed", "bytes"] {
+                guard let value = event[key] else { continue }
+                switch value {
+                case .string(let text): parts.append(text)
+                case .int(let number): parts.append(String(number))
+                default: break
+                }
+            }
+            writeStdout(parts.joined(separator: " "))
+        }
+    }
+
     // MARK: - Output
 
     @discardableResult
@@ -436,6 +698,64 @@ public enum CLI {
             return lines.joined(separator: "\n")
         }
 
+        if let stats = object["stats"]?.objectValue {
+            return "events \(stats["events"]?.intValue ?? 0), navigations \(stats["navigations"]?.intValue ?? 0), requests \(stats["requests"]?.intValue ?? 0), sparks \(stats["sparks"]?.intValue ?? 0), blocked \(stats["blocked"]?.intValue ?? 0), \(formatBytes(stats["bytes"]?.intValue ?? 0))"
+        }
+        if object["changed"]?.boolValue == false {
+            return "no changes"
+        }
+        if object["changed"] != nil, let diff = object["diff_text"]?.stringValue {
+            return diff.isEmpty ? "no changes" : diff
+        }
+        if let quenched = object["quenched"]?.arrayValue {
+            if quenched.isEmpty { return "no quenched sessions" }
+            var lines = ["NAME  AGE  CONTROLS  URL"]
+            for item in quenched {
+                guard let entry = item.objectValue else { continue }
+                lines.append(
+                    "\(entry["name"]?.stringValue ?? "?")  "
+                        + "\(formatSeconds(entry["age_seconds"]?.doubleValue ?? 0))  "
+                        + "\(entry["history"]?.intValue ?? 0)  "
+                        + "\(entry["url"]?.stringValue ?? "")"
+                )
+            }
+            return lines.joined(separator: "\n")
+        }
+        if let name = object["name"]?.stringValue,
+           object["controls"]?.intValue != nil,
+           object["kept"]?.boolValue != nil {
+            let kept = object["kept"]?.boolValue == true ? "kept running" : "session frozen"
+            return "quenched \(name)  \(object["controls"]?.intValue ?? 0) control(s), \(object["history"]?.intValue ?? 0) history  \(kept)"
+        }
+        if let queue = object["queue"]?.objectValue, object["temper"] != nil {
+            var lines = ["sessions \(object["session_count"]?.intValue ?? 0), queue \(queue["active"]?.intValue ?? 0)/\(queue["limit"]?.intValue ?? 0) active, depth \(queue["depth"]?.intValue ?? 0)"]
+            lines.append("  rss \(formatBytes(object["rss_bytes"]?.intValue ?? 0)), ember \(object["ember_entries"]?.intValue ?? 0) entr(ies) \(formatBytes(object["ember_bytes"]?.intValue ?? 0))")
+            if let defaults = object["temper"]?["defaults"]?.objectValue {
+                lines.append("  temper defaults rss \(formatBytes(defaults["rss_bytes"]?.intValue ?? 0)), cpu \(Int(defaults["cpu_percent"]?.doubleValue ?? 0))%, wall \(Int(defaults["wall_seconds"]?.doubleValue ?? 0))s")
+            }
+            if let would = object["temper"]?["would_refuse"]?.arrayValue, !would.isEmpty {
+                lines.append("  would refuse: \(would.compactMap { $0["session"]?.stringValue }.joined(separator: " "))")
+            }
+            return lines.joined(separator: "\n")
+        }
+        if let sha = object["sha256"]?.stringValue,
+           let path = object["path"]?.stringValue,
+           object["bytes"]?.intValue != nil {
+            return "\(path)  \(formatBytes(object["bytes"]?.intValue ?? 0))  sha256 \(sha.prefix(16))"
+        }
+        if let timing = object["timing"]?.objectValue,
+           let phases = timing["phases"]?.arrayValue,
+           object["session"] != nil {
+            let label = timing["probe"]?.stringValue ?? "webkit"
+            let parts = phases.compactMap { phase -> String? in
+                guard let entry = phase.objectValue,
+                      let name = entry["phase"]?.stringValue,
+                      let ms = entry["ms"]?.intValue else { return nil }
+                return "\(name) \(ms)ms"
+            }
+            return "flame (\(label))  \(parts.joined(separator: "  "))"
+        }
+
         if let matches = object["matches"]?.arrayValue {
             if matches.isEmpty { return "no matches" }
             return matches.compactMap { $0["line"]?.stringValue }.joined(separator: "\n")
@@ -446,6 +766,113 @@ public enum CLI {
         if let outline = object["outline"]?.arrayValue, object["matches"] == nil {
             if outline.isEmpty { return "no outline blocks" }
             return outline.compactMap(\.stringValue).joined(separator: "\n")
+        }
+        if object["type"]?.stringValue != nil, object["duration_ms"] != nil {
+            let type = object["type"]?.stringValue ?? "?"
+            let duration = object["duration_ms"]?.intValue ?? 0
+            if let error = object["error"]?.stringValue {
+                return "\(type) error: \(error)  (\(duration) ms)"
+            }
+            if let value = object["value"]?.stringValue {
+                return "\(value)  (\(type), \(duration) ms)"
+            }
+            return prettyJSON(["value": object["value"] ?? .null]) + "\n  (\(type), \(duration) ms)"
+        }
+        if let categories = object["categories"]?.arrayValue, object["targets"] != nil {
+            let names = categories.compactMap(\.stringValue).joined(separator: ", ")
+            let target = object["nozzle"]?.stringValue ?? "profile"
+            let mode = object["applied"]?.boolValue == true ? "cleared" : "would clear"
+            var lines = ["\(mode) \(names) for \(target)"]
+            lines.append("  cookies \(object["cookie_count"]?.intValue ?? 0), ember \(object["ember_count"]?.intValue ?? 0)")
+            if let storage = object["storage"]?.objectValue {
+                for (name, keys) in storage.sorted(by: { $0.key < $1.key }) {
+                    lines.append("  storage \(name): \(keys.arrayValue?.count ?? 0) key(s)")
+                }
+            }
+            return lines.joined(separator: "\n")
+        }
+        if let cookies = object["cookies"]?.arrayValue, object["categories"] == nil {
+            if cookies.isEmpty { return "no cookies" }
+            var lines = ["NAME  DOMAIN  PATH  SECURE"]
+            for item in cookies {
+                guard let cookie = item.objectValue else { continue }
+                lines.append(
+                    "\(cookie["name"]?.stringValue ?? "")  "
+                        + "\(cookie["domain"]?.stringValue ?? "")  "
+                        + "\(cookie["path"]?.stringValue ?? "")  "
+                        + "\(cookie["secure"]?.boolValue == true ? "yes" : "no")"
+                )
+            }
+            return lines.joined(separator: "\n")
+        }
+        if let cookie = object["cookie"]?.objectValue {
+            return "\(cookie["name"]?.stringValue ?? "")=\(cookie["value"]?.stringValue ?? "")  \(cookie["domain"]?.stringValue ?? "")\(cookie["path"]?.stringValue ?? "")"
+        }
+        if let deleted = object["deleted"]?.intValue {
+            return "deleted \(deleted) cookie(s)"
+        }
+        if let key = object["key"]?.stringValue, object["area"] != nil {
+            if let value = object["value"]?.stringValue { return "\(key) = \(value)" }
+            if object["applied"]?.boolValue == true { return "applied \(key)" }
+        }
+        if object["local"]?.objectValue != nil || object["session_storage"]?.objectValue != nil {
+            let local = object["local"]?.objectValue ?? [:]
+            let session = object["session_storage"]?.objectValue ?? [:]
+            var lines = ["LOCAL"]
+            if local.isEmpty { lines.append("  (empty)") }
+            for (key, value) in local.sorted(by: { $0.key < $1.key }) {
+                lines.append("  \(key) = \(value.stringValue ?? "")")
+            }
+            lines.append("SESSION")
+            if session.isEmpty { lines.append("  (empty)") }
+            for (key, value) in session.sorted(by: { $0.key < $1.key }) {
+                lines.append("  \(key) = \(value.stringValue ?? "")")
+            }
+            return lines.joined(separator: "\n")
+        }
+        if let request = object["request"]?.objectValue, let response = object["response"]?.objectValue {
+            var lines = ["REQUEST"]
+            for (key, value) in request.sorted(by: { $0.key.lowercased() < $1.key.lowercased() }) {
+                lines.append("  \(key): \(value.stringValue ?? "")")
+            }
+            lines.append("RESPONSE")
+            for (key, value) in response.sorted(by: { $0.key.lowercased() < $1.key.lowercased() }) {
+                lines.append("  \(key): \(value.stringValue ?? "")")
+            }
+            if let redacted = object["redacted"]?.arrayValue, !redacted.isEmpty {
+                lines.append("redacted: \(redacted.compactMap(\.stringValue).joined(separator: ", "))")
+            }
+            return lines.joined(separator: "\n")
+        }
+        if let nozzles = object["nozzles"]?.arrayValue {
+            if nozzles.isEmpty { return "no nozzles" }
+            var lines = ["NAME  BLUE  USER-AGENT"]
+            for item in nozzles {
+                guard let nozzle = item.objectValue else { continue }
+                lines.append(
+                    "\(nozzle["name"]?.stringValue ?? "")  "
+                        + "\(nozzle["blue"]?.boolValue == true ? "yes" : "no")  "
+                        + "\(nozzle["user_agent"]?.stringValue ?? "")"
+                )
+            }
+            return lines.joined(separator: "\n")
+        }
+        if let fingerprint = object["fingerprint"]?.stringValue, let _ = object["cookies_imported"]?.intValue {
+            let name = object["nozzle"]?["name"]?.stringValue ?? "nozzle"
+            return "imported \(name); \(object["cookies_imported"]?.intValue ?? 0) cookie(s), storage \(object["storage_applied"]?.boolValue == true ? "applied" : "deferred"); key \(fingerprint.prefix(16))"
+        }
+        if let path = object["path"]?.stringValue, object["manifest_path"] != nil {
+            return "\(path)  \(object["assets"]?.intValue ?? 0) asset(s), \(object["inlined"]?.intValue ?? 0) inlined, \(object["failed"]?.intValue ?? 0) failed  \(formatBytes(object["bytes"]?.intValue ?? 0))"
+        }
+        if let fingerprint = object["fingerprint"]?.stringValue, let path = object["path"]?.stringValue {
+            return "\(path)  \(object["cookies"]?.intValue ?? 0) cookie(s)  key \(fingerprint.prefix(16))"
+        }
+        if let nozzle = object["nozzle"]?.objectValue, object["request"] == nil {
+            let name = nozzle["name"]?.stringValue ?? "?"
+            let blue = nozzle["blue"]?.boolValue == true ? " blue" : ""
+            let synthetic = nozzle["synthetic"]?.boolValue == true ? " (synthetic)" : ""
+            let ua = nozzle["user_agent"]?.stringValue.map { "  ua \($0)" } ?? ""
+            return "nozzle \(name)\(blue)\(synthetic)\(ua)"
         }
         if let result = object["result"]?.stringValue {
             var line = result

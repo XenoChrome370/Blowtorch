@@ -33,6 +33,8 @@ public struct Invocation: Equatable, Sendable {
     public var verb: String?
     public var arguments: [String] = []
     public var flags: [String: String] = [:]
+    /// Repeated value flags, in order (e.g. `--header` more than once).
+    public var values: [String: [String]] = [:]
     public var global = GlobalOptions()
     public var helpRequested = false
     public var versionRequested = false
@@ -46,6 +48,11 @@ public struct Invocation: Equatable, Sendable {
     public func value(_ name: String) -> String? {
         guard let value = flags[name], value != "true" else { return nil }
         return value
+    }
+
+    /// All occurrences of a repeated value flag.
+    public func repeated(_ name: String) -> [String] {
+        values[name] ?? []
     }
 }
 
@@ -94,6 +101,9 @@ public enum ArgumentParser {
                     value = arguments[index]
                 }
                 invocation.flags[name] = value ?? "true"
+                if let value, CommandTable.valueFlags.contains(name) {
+                    invocation.values[name, default: []].append(value)
+                }
             } else if token.hasPrefix("-"), token != "-" {
                 throw ParseError.message("unknown flag '\(token)'")
             } else {
@@ -149,6 +159,27 @@ public enum ArgumentParser {
             guard let value = Double(trimmed.dropLast()), value > 0 else { return nil }
             return value * 60
         }
+        guard let value = Double(trimmed), value > 0 else { return nil }
+        return value
+    }
+
+    /// Parse byte sizes such as `64mb`, `1gb`, or a bare count.
+    public static func parseByteSize(_ text: String) -> Int? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return nil }
+        let units: [(String, Int)] = [("gb", 1 << 30), ("mb", 1 << 20), ("kb", 1 << 10), ("b", 1)]
+        for (suffix, multiplier) in units where trimmed.hasSuffix(suffix) {
+            guard let value = Double(trimmed.dropLast(suffix.count)), value > 0 else { return nil }
+            return Int(value * Double(multiplier))
+        }
+        guard let value = Double(trimmed), value > 0 else { return nil }
+        return Int(value)
+    }
+
+    /// Parse a CPU ceiling such as `10%` or `25`.
+    public static func parsePercent(_ text: String) -> Double? {
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if trimmed.hasSuffix("%") { trimmed.removeLast() }
         guard let value = Double(trimmed), value > 0 else { return nil }
         return value
     }

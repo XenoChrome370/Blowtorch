@@ -1,3 +1,94 @@
+# Plan — Phase 3 (Spark, Solder, Fume) & Phase 4 (Nozzle, Blue flame)
+
+## Goal
+
+Ship Blowtorch v0.5.0: capped in-page JavaScript (`spark`), deterministic offline
+bundles (`solder`), residue clearing (`fume`), persistent/blue-flame identities
+(`nozzle`), nozzle export/import, and cookie/storage/header diagnostics.
+
+## What exists (v0.3 baseline)
+
+- `BlowtorchProtocol` — `JSONValue`, `Wire`, `NDJSON`, `TorchConfig` (already has
+  `default_nozzle`), `BlowtorchPaths` (no nozzle/bundle/ash dirs).
+- `BlowtorchCore` — daemon dispatch, `TorchSession`, `SessionManager`,
+  `PageConfiguration` (single default/private store), `EmberStore`, beam layer.
+- `bt` — command table, parser, client, human renderer.
+- Tests — protocol, beam/ember, config/paths, CLI. No live WebKit tests.
+
+## Inferred intent
+
+`default_nozzle` in `TorchConfig` and `privateBrowsing` in `TorchSession` are the
+seams Phase 4 fills. `TorchLog` is the write-once diagnostic log; Spark's Ash
+requirement means a minimal append-only audit file now, extended by Phase 5.
+
+## Work breakdown
+
+### Protocol layer
+
+- [x] `BlowtorchPaths`: add `nozzles/`, `bundles/`, `keys/`, `ash.jsonl`; create dirs.
+      check: `PathTests` covers new paths.
+- [x] `Wire`: version `0.5.0`; add `scriptError`, `nozzleNotFound`, `archiveInvalid`
+      codes with exit-code mapping.
+      check: `WireTests` maps new codes.
+
+### Core layer
+
+- [x] `Nozzle/NozzleStore.swift` — `NozzleIdentity` + list/load/create/remove; default and
+      `none` synthetic; UUID identifier for `WKWebsiteDataStore(forIdentifier:)`.
+- [x] `Daemon/AshLog.swift` — append-only `ash.jsonl` writer for spark events.
+- [x] `Solder/Solder.swift` — pure deterministic builder: inline CSS/fonts/images/scripts,
+      sorted manifest with SHA-256 per asset, injected async fetcher.
+- [x] `Session/TorchSession.swift` — nozzle/blue stores, custom UA, request/response
+      header capture, `spark`, cookie/storage helpers, document HTML.
+- [x] `Session/SessionManager.swift` — nozzle/blue through ignite; lookup by nozzle.
+- [x] `Engine/PageConfiguration.swift` — per-nozzle data store; fresh non-persistent store
+      for `none`/blue.
+- [x] `Ember/EmberStore.swift` — optional nozzle tag on entries for scoped fume.
+
+### Daemon layer (`Daemon.swift`)
+
+- [x] `ignite` resolves nozzle/blue; `ps` reports them.
+- [x] `spark`, `solder`, `fume` verbs.
+- [x] `cookies`, `storage`, `headers` verbs (headers redact unless revealed).
+- [x] `nozzle`, `export-nozzle`, `import-nozzle` verbs.
+
+### CLI layer
+
+- [x] `CommandTable` specs + flags + `eval` alias for `spark`.
+- [x] `CLI.makeRequest` mappings; thread stdout TTY for ready `--reveal`.
+- [x] Human renderers for new responses; completions words.
+
+### Tests & docs
+
+- [x] Core: NozzleStore, Solder determinism/manifest, AshLog append.
+- [x] CLI: new specs registered, flags parse, help/completions include them.
+- [x] Protocol: paths/exit codes.
+- [x] README status/commands/directories; ROADMAP phase status; tick this plan.
+
+## Validation
+
+- `swift build` — passed.
+- `swift test` — passed: BlowtorchProtocol 13, BlowtorchCore 29, BTCli 12;
+  0 failures.
+- Live daemon smoke (`spark`, `headers`, `cookies` set/list/delete, `storage`
+  set/list/get/delete, `solder`, `nozzle` create/list, export/import, `fume --dry`,
+  `snuff`) — passed against example.com.
+- `cargo test` was not run: the offline sandbox has no cached crates and the Rust
+  compiler was untouched.
+
+## Risks / open questions
+
+- WebKit exposes no public per-view proxy/extra-header API. Nozzles persist and
+  apply user-agent fully; proxy/headers are stored and used for solder's asset
+  fetches; document navigation headers remain WebKit's. Documented.
+- Spark wall-clock is enforced by racing evaluation; JavaScript already running in a
+  page cannot be preempted. CPU capping is best-effort, as noted in the roadmap.
+- Solder inlining depends on CORS/allowed fetches; assets that fail stay external and
+  are recorded as `external`/`failed` in the manifest.
+- Blue-flame/quench interplay lands in Phase 6; sessions carry the `blue` flag now.
+
+---
+
 # Plan — Finish Phase 1 (Beam) & Phase 2 (Pilot light/Ember)
 
 ## Goal
@@ -90,3 +181,102 @@ already-added `blockNotFound`.
   exposed as `bt preheat <url>` now.
 - Block ids are stamped by the latest read/outline/find/wait-for; re-read after
   a navigation before addressing blocks.
+
+---
+
+# Plan — Phases 5–8 (Flicker/Ash, Temper/Quench/Refractory, Torchlight, v1.0)
+
+## Goal
+
+Ship Blowtorch v1.0: change detection (`flicker`), a full audit trail
+(`ash tail|stats|replay`), resource governors (`temper`, `quench`, `thaw`,
+`refractory`, `gauge`, `flue`, `fetch`), observability (`flame`, `watch`), the
+`.btl` batch runner (`run`), and the agent surface (`mcp`, SDKs, frozen contract).
+
+## What exists
+
+Phase 4 baseline is uncommitted but green: build passes, `swift test` = Core 29,
+BTCli 12, Protocol 13. `AshLog` writes sparks; `NavigationTiming` has dns/connect/
+tls/ttfb/text (dns/connect/tls always 0); `TorchSession` captures response headers;
+`SessionManager` owns sessions; `Daemon` dispatches verbs; `bt` has a command table.
+
+## Inferred intent / constraints
+
+WebKit exposes no public per-request interceptor or arbitrary navigation-header
+API. Flue therefore implements `--block` (real content-rule list), `--mock` for the
+main document, and `--header` for daemon-side fetches only; this is documented as
+best effort. Per-session RSS/CPU cannot be isolated from WebKit child processes,
+so temper checks process-wide metrics at command boundaries (best effort).
+
+## Work breakdown
+
+### Protocol
+- [x] `Wire`: add `downloadDenied`, `robotsDisallowed`, `queueFull`, `quenchInvalid`
+      codes mapped to existing exit codes; bump version to 1.0.0 at close-out.
+- [x] `BlowtorchPaths`: add `quenchedDirectory`, `downloadsDirectory`.
+- [x] `TorchConfig`: add `temper_rss_bytes`, `temper_cpu_percent`, `temper_wall_seconds`,
+      `max_concurrency`, `host_rate_ms`, `respect_robots`, `download_allow`.
+- [x] `Script`: pure `.btl` line parser (directives + verbs + quoting).
+
+### Core
+- [x] `Flicker/Flicker.swift`: token/word diff over `BeamBlock`s, pure.
+- [x] `Ash/AshReader.swift`: read events, per-session replay plan, stats aggregation.
+- [x] `Temper/Temper.swift`: ceilings + `ResourceProbe` (RSS/CPU/wall check).
+- [x] `Temper/QuenchStore.swift`: JSON session snapshots under `quenched/`.
+- [x] `Refractory/Robots.swift`: robots.txt parser + per-host cache.
+- [x] `Refractory/Refractory.swift`: request queue actor + per-host rate limiter +
+      download deny policy (pure).
+- [x] `Flue/Flue.swift`: block-rule JSON builder + mock resolution.
+- [x] `Timing/TimingProbe.swift`: URLSessionTaskMetrics DNS/connect/TLS/TTFB probe
+      and `FlameTiming` phase shape.
+- [x] `Session/TorchSession.swift`: temper ceilings, validators, history, last beam,
+      quench capture/restore, flue block/mock, download policy hooks.
+- [x] `Daemon/Daemon.swift`: `flicker`, `ash`, `temper` flags, `quench`, `thaw`,
+      `gauge`, `fetch`, `flame`, `ash replay`, refractory wiring, flue wiring.
+
+### CLI
+- [x] `CommandTable`: specs + flags for every new verb.
+- [x] `CLI.makeRequest` mappings; special-case `watch`, `ash tail|stats`, `mcp`, `run`.
+- [x] `MCP.swift`: JSON-RPC stdio handler exposing ignite/beam/click/flicker/snuff.
+- [x] `ScriptRunner.swift`: execute `.btl`, NDJSON per line, line-number failures.
+- [x] `Watch.swift`: poll `read` and render a read-only terminal beam.
+- [x] `Completions`: add new verbs/flags.
+
+### Tests
+- [x] Flicker diff (add/remove/change), Ash stats + replay plan, robots parser,
+      download deny, temper check, quench round-trip, script parser, flame shape,
+      MCP handler. Update CLI docs tests for new verbs.
+
+### Docs
+- [x] README status/commands/config/paths; ROADMAP phase status; new SDKs.
+- [x] Phase 8: version 1.0.0, contract note, cask template; signing deferred.
+
+## Validation
+
+- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build --disable-sandbox`
+- `DEVELOPER_DIR=… swift test --disable-sandbox` (all suites green)
+- Git history/status reviewed; no credentials touched.
+
+## Risks
+
+- WebKit cannot intercept sub-resource requests; Flue `--mock` is main-document only
+  and `--header` is limited to daemon-side fetches. Temper is process-wide.
+- Distribution/notarization needs credentials; only the cask template and docs ship.
+
+## Validation (Phase 5–8)
+
+- `swift build --disable-sandbox` — passed.
+- `swift test --disable-sandbox` — passed: Protocol 18, Core 53, BTCli 20;
+  0 failures.
+- Offline daemon smoke (`up`, `gauge`, `quench list`, `ash stats`, `assay`,
+  `ash replay` not-found, `down`) — passed.
+- Live WebKit smoke against example.com (`ignite`, `read`, `flame`, `flicker`
+  with conditional 304, `quench`, `quench list`, `thaw`, `ash tail`, `ash replay
+  --dry`, `ash replay`, `fetch`, `snuff`, `down`) — passed.
+- `cargo test` not run: the Rust compiler was untouched.
+
+## Status
+
+All Phase 5–8 work is implemented and reachable from a public entry point. The
+only deferred item is signing/notarization (no Developer ID credentials); the
+templated packaging scripts and the Homebrew cask are in `scripts/`.

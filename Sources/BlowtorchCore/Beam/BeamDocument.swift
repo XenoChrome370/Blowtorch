@@ -310,6 +310,10 @@ public struct BeamFindResult: Equatable, Sendable {
 
 enum ContentHash {
     static func hex(_ text: String) -> String {
-        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+        hex(Data(text.utf8))
+    }
+
+    static func hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }

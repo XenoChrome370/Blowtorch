@@ -61,12 +61,22 @@ public enum CommandTable {
         CommandSpec(
             name: "ignite",
             summary: "Open a URL in a new off-screen session",
-            usage: "bt ignite <url> [--private] [--no-block] [--timeout 30s]",
+            usage: "bt ignite <url> [--nozzle <name>] [--blue] [--private] [--rss 64mb] [--cpu 10%] [--wall 8s] [--block p] [--mock p=file] [--timeout 30s]",
             flags: [
+                CommandFlag("--nozzle", value: "name", "identity to burn through (default, none, or a nozzle)"),
+                CommandFlag("--blue", "in-memory-only blue flame; nothing is persisted"),
                 CommandFlag("--private", "use a non-persistent data store"),
                 CommandFlag("--no-block", "disable the content-rule blocklist for this page"),
+                CommandFlag("--rss", value: "64mb", "per-session RSS ceiling (temper)"),
+                CommandFlag("--cpu", value: "10%", "per-session CPU ceiling (temper)"),
+                CommandFlag("--wall", value: "8s", "per-session wall-clock ceiling (temper)"),
+                CommandFlag("--block", value: "pattern", "block matching sub-resource requests (repeatable)"),
+                CommandFlag("--mock", value: "pattern=path", "answer the main document from a local file"),
+                CommandFlag("--header", value: "K: V", "extra header for daemon-side fetches (repeatable)"),
+                CommandFlag("--ignore-robots", "skip robots.txt for a page you own"),
+                CommandFlag("--allow-download", value: "ext", "permit this download extension (repeatable)"),
             ],
-            example: "bt ignite https://example.com --json"
+            example: "bt ignite https://example.com --nozzle research --rss 64mb --json"
         ),
         CommandSpec(
             name: "snuff",
@@ -88,11 +98,13 @@ public enum CommandTable {
         CommandSpec(
             name: "read",
             summary: "Read a page as markdown/text with stable block ids",
-            usage: "bt read <id|url> [--max N] [--cursor bN] [--refresh]",
+            usage: "bt read <id|url> [--max N] [--cursor bN] [--refresh] [--nozzle name]",
             flags: [
                 CommandFlag("--max", value: "N", "blocks per response (default read_max_blocks)"),
                 CommandFlag("--cursor", value: "bN", "resume after this block id"),
                 CommandFlag("--refresh", "ignore an ember cache entry and fetch the page again"),
+                CommandFlag("--nozzle", value: "name", "identity used when read opens a URL"),
+                CommandFlag("--grep", value: "text", "keep only blocks containing text"),
             ],
             example: "bt read 4f2a --format markdown"
         ),
@@ -206,6 +218,169 @@ public enum CommandTable {
             example: "bt preheat https://example.com"
         ),
         CommandSpec(
+            name: "spark",
+            summary: "Run one JavaScript expression in a live page",
+            usage: "bt spark <id> <expression...> [--allow-net] [--timeout 250ms]",
+            flags: [
+                CommandFlag("--allow-net", "let the expression make network requests (default denies)"),
+            ],
+            example: "bt spark 4f2a \"document.title\""
+        ),
+        CommandSpec(
+            name: "solder",
+            summary: "Weld a live page into a self-contained offline bundle",
+            usage: "bt solder <id> [--to <dir>]",
+            flags: [
+                CommandFlag("--to", value: "dir", "bundle directory (default under ~/.blowtorch/bundles)"),
+            ],
+            example: "bt solder 4f2a --to ./bundle"
+        ),
+        CommandSpec(
+            name: "fume",
+            summary: "Clear cookies, storage, cache, and ember for a nozzle or profile",
+            usage: "bt fume [<nozzle>] [--profile] [--dry] [--yes] [--cookies|--storage|--cache|--ember]",
+            flags: [
+                CommandFlag("--profile", "clear every nozzle, not just one"),
+                CommandFlag("--cookies", "clear cookies only"),
+                CommandFlag("--storage", "clear local/session storage only"),
+                CommandFlag("--cache", "clear disk and memory cache only"),
+                CommandFlag("--ember", "clear ember entries only"),
+            ],
+            example: "bt fume --dry"
+        ),
+        CommandSpec(
+            name: "nozzle",
+            summary: "List, create, inspect, or remove identities",
+            usage: "bt nozzle list | create <name> [flags] | info <name> | rm <name> [--yes]",
+            flags: [
+                CommandFlag("--blue", "create an in-memory-only blue-flame identity"),
+                CommandFlag("--user-agent", value: "UA", "custom user-agent for the nozzle"),
+                CommandFlag("--proxy", value: "URL", "proxy for daemon-side fetches"),
+                CommandFlag("--header", value: "K: V", "hint header used by daemon-side fetches"),
+            ],
+            example: "bt nozzle create research --user-agent 'ExampleBot/1.0'"
+        ),
+        CommandSpec(
+            name: "export-nozzle",
+            summary: "Write a signed archive of a nozzle's identity",
+            usage: "bt export-nozzle <name> --to <path>",
+            flags: [CommandFlag("--to", value: "path", "archive destination")],
+            example: "bt export-nozzle research --to research.btnozzle"
+        ),
+        CommandSpec(
+            name: "import-nozzle",
+            summary: "Verify and install a signed nozzle archive",
+            usage: "bt import-nozzle <path> [--as <name>]",
+            flags: [CommandFlag("--as", value: "name", "install under a different nozzle name")],
+            example: "bt import-nozzle research.btnozzle --as research"
+        ),
+        CommandSpec(
+            name: "cookies",
+            summary: "List and repair a session's cookie jar",
+            usage: "bt cookies <id> list | get <name> | set <name> <value> [flags] | delete <name>",
+            flags: [
+                CommandFlag("--domain", value: "host", "domain for a new cookie"),
+                CommandFlag("--path", value: "path", "path for a new cookie"),
+                CommandFlag("--secure", "mark a new cookie secure"),
+            ],
+            example: "bt cookies 4f2a list"
+        ),
+        CommandSpec(
+            name: "storage",
+            summary: "List and repair local/session storage",
+            usage: "bt storage <id> list | get <key> | set <key> <value> | delete <key> [--area local|session]",
+            flags: [CommandFlag("--area", value: "local|session", "storage area (default local)")],
+            example: "bt storage 4f2a list"
+        ),
+        CommandSpec(
+            name: "headers",
+            summary: "Print the current document's request and response headers",
+            usage: "bt headers <id> [--reveal]",
+            flags: [CommandFlag("--reveal", "show Authorization and Cookie headers (needs a TTY or --yes)")],
+            example: "bt headers 4f2a"
+        ),
+        CommandSpec(
+            name: "flicker",
+            summary: "Show only the blocks that changed since a previous read",
+            usage: "bt flicker <id> [--since <hash>]",
+            flags: [CommandFlag("--since", value: "hash", "compare against the page version with this content hash")],
+            example: "bt flicker 4f2a"
+        ),
+        CommandSpec(
+            name: "ash",
+            summary: "Tail, summarize, or replay the audit trail",
+            usage: "bt ash tail [--lines N] [--follow] [--session id] | bt ash stats [--session id] | bt ash replay <session> [--dry] [--nozzle name]",
+            flags: [
+                CommandFlag("--lines", value: "N", "events to print (default 50)"),
+                CommandFlag("--follow", "keep printing new events"),
+                CommandFlag("--session", value: "id", "filter to one session"),
+                CommandFlag("--nozzle", value: "name", "nozzle a replay burns through"),
+            ],
+            example: "bt ash replay 4f2a --nozzle replay"
+        ),
+        CommandSpec(
+            name: "quench",
+            summary: "Freeze a session to disk, list quenches, or drop one",
+            usage: "bt quench <id> [--as name] [--keep] | bt quench list | bt quench drop <name> [--yes]",
+            flags: [
+                CommandFlag("--as", value: "name", "name the quench (default: the session id)"),
+                CommandFlag("--keep", "leave the source session running"),
+                CommandFlag("--drop", "drop a stored quench by name"),
+            ],
+            example: "bt quench 4f2a --as checkout"
+        ),
+        CommandSpec(
+            name: "thaw",
+            summary: "Restore a quenched session",
+            usage: "bt thaw <name> [--nozzle name]",
+            flags: [CommandFlag("--nozzle", value: "name", "identity to thaw through (default: the snapshot's)")],
+            example: "bt thaw checkout"
+        ),
+        CommandSpec(
+            name: "gauge",
+            summary: "Print the thermal state: sessions, queue, RSS, ember",
+            usage: "bt gauge",
+            example: "bt gauge --json"
+        ),
+        CommandSpec(
+            name: "fetch",
+            summary: "Download a URL to a named path and record its SHA-256",
+            usage: "bt fetch <url> --to <path> [--force] [--nozzle name]",
+            flags: [
+                CommandFlag("--to", value: "path", "destination file"),
+                CommandFlag("--force", "overwrite an existing file"),
+                CommandFlag("--nozzle", value: "name", "identity whose cookies and user-agent are used"),
+            ],
+            example: "bt fetch https://example.com/data.csv --to ./data.csv"
+        ),
+        CommandSpec(
+            name: "flame",
+            summary: "Print phase timings for the last navigation",
+            usage: "bt flame <id> [--recheck]",
+            flags: [CommandFlag("--recheck", "re-probe DNS/connect/TLS/TTFB now")],
+            example: "bt flame 4f2a --recheck"
+        ),
+        CommandSpec(
+            name: "watch",
+            summary: "Watch a session's beam in the terminal (read-only)",
+            usage: "bt watch <id> [--interval 2s]",
+            flags: [CommandFlag("--interval", value: "2s", "poll interval")],
+            example: "bt watch 4f2a"
+        ),
+        CommandSpec(
+            name: "run",
+            summary: "Run a .btl batch script, printing NDJSON per line",
+            usage: "bt run <script.btl> [--dry]",
+            flags: [],
+            example: "bt run search.btl | jq ."
+        ),
+        CommandSpec(
+            name: "mcp",
+            summary: "Serve Model Context Protocol over stdio",
+            usage: "bt mcp",
+            example: "bt mcp"
+        ),
+        CommandSpec(
             name: "up",
             summary: "Start the daemon if it is not already running",
             usage: "bt up",
@@ -273,8 +448,17 @@ public enum CommandTable {
 
     public static var names: [String] { verbs.map(\.name) }
 
+    /// Accepted alternate spellings. `eval` is the roadmap milestone name for
+    /// Spark; both resolve to one spec.
+    public static let aliases: [String: String] = ["eval": "spark"]
+
+    public static func canonical(_ name: String) -> String {
+        aliases[name] ?? name
+    }
+
     public static func spec(for name: String) -> CommandSpec? {
-        verbs.first { $0.name == name }
+        let canonicalName = canonical(name)
+        return verbs.first { $0.name == canonicalName }
     }
 
     public static let allFlagNames: Set<String> = {

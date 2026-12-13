@@ -13,6 +13,8 @@ public struct EmberEntry: Codable, Equatable, Sendable {
     public var html: String
     public var blocks: [BeamBlock]
     public var bytes: Int
+    /// The nozzle that produced this entry; nil for URL-only reads.
+    public var nozzle: String?
 
     public init(
         url: String,
@@ -21,7 +23,8 @@ public struct EmberEntry: Codable, Equatable, Sendable {
         storedAt: Date = Date(),
         html: String,
         blocks: [BeamBlock],
-        bytes: Int = 0
+        bytes: Int = 0,
+        nozzle: String? = nil
     ) {
         self.url = url
         self.title = title
@@ -30,10 +33,11 @@ public struct EmberEntry: Codable, Equatable, Sendable {
         self.html = html
         self.blocks = blocks
         self.bytes = bytes
+        self.nozzle = nozzle
     }
 
     private enum CodingKeys: String, CodingKey {
-        case url, title, contentHash, storedAt, html, blocks, bytes
+        case url, title, contentHash, storedAt, html, blocks, bytes, nozzle
     }
 
     public init(from decoder: Decoder) throws {
@@ -45,6 +49,7 @@ public struct EmberEntry: Codable, Equatable, Sendable {
         html = try container.decode(String.self, forKey: .html)
         blocks = try container.decode([BeamBlock].self, forKey: .blocks)
         bytes = try container.decodeIfPresent(Int.self, forKey: .bytes) ?? 0
+        nozzle = try container.decodeIfPresent(String.self, forKey: .nozzle)
     }
 
     public var document: BeamDocument {
@@ -57,7 +62,8 @@ public struct EmberEntry: Codable, Equatable, Sendable {
             contentHash: contentHash,
             storedAt: storedAt,
             blocks: blocks.count,
-            bytes: bytes
+            bytes: bytes,
+            nozzle: nozzle
         )
     }
 }
@@ -68,6 +74,7 @@ public struct EmberSummary: Equatable, Sendable {
     public var storedAt: Date
     public var blocks: Int
     public var bytes: Int
+    public var nozzle: String?
 
     public var ageSeconds: Double { max(0, Date().timeIntervalSince(storedAt)) }
 
@@ -79,6 +86,7 @@ public struct EmberSummary: Equatable, Sendable {
             "age_seconds": .double(ageSeconds),
             "blocks": .int(blocks),
             "bytes": .int(bytes),
+            "nozzle": nozzle.map(JSONValue.string) ?? .null,
         ]
     }
 }
@@ -136,13 +144,19 @@ public final class EmberStore {
     // MARK: - Mutation
 
     @discardableResult
-    public func store(_ document: BeamDocument, url: String, title: String = "") -> EmberEntry {
+    public func store(
+        _ document: BeamDocument,
+        url: String,
+        title: String = "",
+        nozzle: String? = nil
+    ) -> EmberEntry {
         var entry = EmberEntry(
             url: url,
             title: title,
             contentHash: document.contentHash,
             html: document.html,
-            blocks: document.blocks
+            blocks: document.blocks,
+            nozzle: nozzle
         )
         if let data = try? encoder.encode(entry) {
             entry.bytes = data.count

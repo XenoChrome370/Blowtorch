@@ -9,7 +9,6 @@ import WebKit
 /// reason. One process pool is shared so a content process can be reused.
 @MainActor
 public enum PageConfiguration {
-    private static var sharedPrivateStore: WKWebsiteDataStore?
     /// One pool so a content process WebKit already launched can be reused.
     /// A fresh pool per session would make that process unreachable.
     /// Typed as `NSObject` so the deprecated `WKProcessPool` name stays out of
@@ -23,16 +22,45 @@ public enum PageConfiguration {
     private static var didPrepare = false
 
     public static func makeConfiguration(privateBrowsing: Bool) -> WKWebViewConfiguration {
+        makeConfiguration(privateBrowsing: privateBrowsing, nozzle: nil, blue: false)
+    }
+
+    public static func makeConfiguration(
+        privateBrowsing: Bool,
+        nozzle: NozzleIdentity?,
+        blue: Bool
+    ) -> WKWebViewConfiguration {
         prepareProcess()
         let config = WKWebViewConfiguration()
         // Deprecated, and still the object WebKit counts this view's processes on.
         config.setValue(browsingPool, forKey: "processPool")
-        config.websiteDataStore = privateBrowsing ? privateStore() : .default()
+        config.websiteDataStore = dataStore(privateBrowsing: privateBrowsing, nozzle: nozzle, blue: blue)
         applyScheduling(config)
         applyBrowserIdentity(config)
         config.allowsAirPlayForMediaPlayback = false
         config.upgradeKnownHostsToHTTPS = true
         return config
+    }
+
+    /// Each nozzle burns through its own cookie jar. `default` uses WebKit's
+    /// standard store; a named nozzle uses a persistent store keyed by its
+    /// identifier; `none`, private browsing, and blue flame get a fresh
+    /// in-memory store so nothing survives the session.
+    public static func dataStore(
+        privateBrowsing: Bool,
+        nozzle: NozzleIdentity?,
+        blue: Bool
+    ) -> WKWebsiteDataStore {
+        if privateBrowsing || blue || nozzle?.name == "none" {
+            return WKWebsiteDataStore.nonPersistent()
+        }
+        if let nozzle,
+           !NozzleIdentity.syntheticNames.contains(nozzle.name),
+           let identifier = UUID(uuidString: nozzle.identifier)
+        {
+            return WKWebsiteDataStore(forIdentifier: identifier)
+        }
+        return .default()
     }
 
     public static func applyScheduling(_ config: WKWebViewConfiguration) {
@@ -109,9 +137,6 @@ public enum PageConfiguration {
     }
 
     private static func privateStore() -> WKWebsiteDataStore {
-        if let sharedPrivateStore { return sharedPrivateStore }
-        let created = WKWebsiteDataStore.nonPersistent()
-        sharedPrivateStore = created
-        return created
+        WKWebsiteDataStore.nonPersistent()
     }
 }

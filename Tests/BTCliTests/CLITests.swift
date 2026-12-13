@@ -56,6 +56,79 @@ final class ArgumentParserTests: XCTestCase {
         XCTAssertEqual(ArgumentParser.parseDuration("1.5"), 1.5)
         XCTAssertNil(ArgumentParser.parseDuration("soon"))
     }
+
+    func testParsesPhaseThreeAndFourFlags() throws {
+        let ignite = try ArgumentParser.parse(["ignite", "example.com", "--nozzle", "research", "--blue"])
+        XCTAssertEqual(ignite.value("--nozzle"), "research")
+        XCTAssertTrue(ignite.flag("--blue"))
+
+        let spark = try ArgumentParser.parse(["spark", "4f2a", "document.title", "--allow-net"])
+        XCTAssertTrue(spark.flag("--allow-net"))
+        XCTAssertEqual(spark.arguments, ["4f2a", "document.title"])
+
+        let solder = try ArgumentParser.parse(["solder", "4f2a", "--to", "./bundle"])
+        XCTAssertEqual(solder.value("--to"), "./bundle")
+
+        let export = try ArgumentParser.parse(["export-nozzle", "research", "--to", "r.btnozzle"])
+        XCTAssertEqual(export.arguments, ["research"])
+        XCTAssertEqual(export.value("--to"), "r.btnozzle")
+
+        let cookies = try ArgumentParser.parse(["cookies", "4f2a", "set", "sid", "abc", "--domain", "example.com"])
+        XCTAssertEqual(cookies.value("--domain"), "example.com")
+
+        let headers = try ArgumentParser.parse(["headers", "4f2a", "--reveal"])
+        XCTAssertTrue(headers.flag("--reveal"))
+    }
+
+    func testEvalIsAnAliasForSpark() {
+        XCTAssertEqual(CommandTable.canonical("eval"), "spark")
+        XCTAssertEqual(CommandTable.spec(for: "eval")?.name, "spark")
+        let invocation = try? ArgumentParser.parse(["eval", "4f2a", "1 + 1"])
+        XCTAssertEqual(CommandTable.canonical(invocation?.verb ?? ""), "spark")
+    }
+
+    func testParsesPhaseFiveToSevenFlags() throws {
+        let ignite = try ArgumentParser.parse([
+            "ignite", "example.com",
+            "--rss", "64mb", "--cpu", "10%", "--wall", "8s",
+            "--block", "*ads*", "--block", "*track*",
+            "--mock", "*checkout*=./fixture.html",
+            "--header", "X-Work: yes", "--header", "X-Env: test",
+            "--ignore-robots", "--allow-download", "zip",
+        ])
+        XCTAssertEqual(ignite.repeated("--block"), ["*ads*", "*track*"])
+        XCTAssertEqual(ignite.repeated("--header"), ["X-Work: yes", "X-Env: test"])
+        XCTAssertEqual(ignite.value("--mock"), "*checkout*=./fixture.html")
+        XCTAssertTrue(ignite.flag("--ignore-robots"))
+        XCTAssertEqual(ignite.repeated("--allow-download"), ["zip"])
+
+        let flicker = try ArgumentParser.parse(["flicker", "4f2a", "--since", "abc123"])
+        XCTAssertEqual(flicker.value("--since"), "abc123")
+
+        let fetch = try ArgumentParser.parse(["fetch", "https://e.com/f.zip", "--to", "./f.zip", "--force"])
+        XCTAssertEqual(fetch.value("--to"), "./f.zip")
+        XCTAssertTrue(fetch.flag("--force"))
+
+        let quench = try ArgumentParser.parse(["quench", "4f2a", "--as", "checkout", "--keep"])
+        XCTAssertEqual(quench.value("--as"), "checkout")
+        XCTAssertTrue(quench.flag("--keep"))
+
+        let thaw = try ArgumentParser.parse(["thaw", "checkout", "--nozzle", "travel"])
+        XCTAssertEqual(thaw.value("--nozzle"), "travel")
+
+        let watch = try ArgumentParser.parse(["watch", "4f2a", "--interval", "500ms"])
+        XCTAssertEqual(watch.value("--interval"), "500ms")
+    }
+
+    func testByteSizeAndPercentParsing() {
+        XCTAssertEqual(ArgumentParser.parseByteSize("64mb"), 64 * 1024 * 1024)
+        XCTAssertEqual(ArgumentParser.parseByteSize("1gb"), 1 << 30)
+        XCTAssertEqual(ArgumentParser.parseByteSize("1024"), 1024)
+        XCTAssertNil(ArgumentParser.parseByteSize("plenty"))
+        XCTAssertEqual(ArgumentParser.parsePercent("10%"), 10)
+        XCTAssertEqual(ArgumentParser.parsePercent("25"), 25)
+        XCTAssertNil(ArgumentParser.parsePercent("hot"))
+    }
 }
 
 final class DocumentationTests: XCTestCase {
@@ -63,7 +136,10 @@ final class DocumentationTests: XCTestCase {
         let expected = [
             "read", "outline", "find", "click", "fill", "press", "select",
             "upload", "wait-for", "back", "forward", "reload", "goto", "look",
-            "damper", "ember", "preheat",
+            "damper", "ember", "preheat", "spark", "solder", "fume", "nozzle",
+            "export-nozzle", "import-nozzle", "cookies", "storage", "headers",
+            "flicker", "ash", "quench", "thaw", "gauge", "fetch", "flame",
+            "watch", "run", "mcp",
         ]
         for verb in expected {
             XCTAssertNotNil(CommandTable.spec(for: verb), "missing spec for \(verb)")
@@ -114,5 +190,91 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(CLI.run(arguments: [], paths: paths, stdoutIsTTY: false), 1)
         XCTAssertEqual(CLI.run(arguments: ["completions", "tcsh"], paths: paths, stdoutIsTTY: false), 1)
         XCTAssertEqual(CLI.run(arguments: ["nonsense"], paths: paths, stdoutIsTTY: false), 1)
+    }
+
+    func testNewVerbsHelpWorksOffline() {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("BTCliTests-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: home) }
+        let paths = BlowtorchPaths(root: home)
+        for verb in ["flicker", "ash", "quench", "thaw", "gauge", "fetch", "flame", "watch", "run", "mcp"] {
+            XCTAssertEqual(CLI.run(arguments: ["help", verb], paths: paths, stdoutIsTTY: false), 0, verb)
+        }
+    }
+}
+
+final class MCPTests: XCTestCase {
+    private func sender(recording captured: @escaping (WireRequest) -> Void) -> MCP.Sender {
+        { request in
+            captured(request)
+            return Wire.success([
+                "session": .string("4f2a"),
+                "echo": .string(request.verb),
+            ])
+        }
+    }
+
+    func testInitializeAdvertisesTools() throws {
+        let response = MCP.handle(
+            ["jsonrpc": "2.0", "id": 1, "method": "initialize", "params": ["protocolVersion": "2024-11-05"]],
+            send: sender { _ in }
+        )
+        let result = try XCTUnwrap(response?["result"]?.objectValue)
+        XCTAssertEqual(result["serverInfo"]?["name"]?.stringValue, "blowtorch")
+        XCTAssertEqual(result["protocolVersion"]?.stringValue, "2024-11-05")
+        XCTAssertNotNil(result["capabilities"]?["tools"])
+    }
+
+    func testToolsListNamesTheAgentSurface() throws {
+        let response = MCP.handle(
+            ["jsonrpc": "2.0", "id": 2, "method": "tools/list"],
+            send: sender { _ in }
+        )
+        let tools = try XCTUnwrap(response?["result"]?["tools"]?.arrayValue)
+        let names = tools.compactMap { $0["name"]?.stringValue }
+        XCTAssertEqual(names, ["ignite", "beam", "click", "flicker", "snuff"])
+        for tool in tools {
+            XCTAssertEqual(tool["inputSchema"]?["type"]?.stringValue, "object")
+        }
+    }
+
+    func testToolCallMapsToReadVerb() throws {
+        var captured: WireRequest?
+        let response = MCP.handle(
+            [
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": ["name": "beam", "arguments": .object(["session": .string("4f2a")])],
+            ],
+            send: sender { captured = $0 }
+        )
+        XCTAssertEqual(captured?.verb, "read")
+        XCTAssertEqual(captured?.arguments, ["4f2a"])
+        let result = try XCTUnwrap(response?["result"]?.objectValue)
+        XCTAssertEqual(result["isError"]?.boolValue, false)
+        let text = try XCTUnwrap(result["content"]?.arrayValue?.first?["text"]?.stringValue)
+        XCTAssertTrue(text.contains("4f2a"))
+    }
+
+    func testToolErrorIsReportedAsData() throws {
+        let response = MCP.handle(
+            [
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": ["name": "snuff", "arguments": .object([:])],
+            ],
+            send: sender { _ in }
+        )
+        let result = try XCTUnwrap(response?["result"]?.objectValue)
+        XCTAssertEqual(result["isError"]?.boolValue, true)
+    }
+
+    func testNotificationHasNoResponse() {
+        XCTAssertNil(MCP.handle(
+            ["jsonrpc": "2.0", "method": "notifications/initialized"],
+            send: sender { _ in }
+        ))
     }
 }

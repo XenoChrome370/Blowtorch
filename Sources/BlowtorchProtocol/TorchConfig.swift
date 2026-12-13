@@ -29,6 +29,13 @@ public struct TorchConfig: Codable, Equatable, Sendable {
     public var emberMaxBytes: Int
     public var emberMaxCount: Int
     public var readMaxBlocks: Int
+    public var temperRssBytes: Int
+    public var temperCpuPercent: Double
+    public var temperWallSeconds: Double
+    public var maxConcurrency: Int
+    public var hostRateMs: Double
+    public var respectRobots: Bool
+    public var downloadAllow: [String]
     public var verbs: [String: JSONObject]
 
     public enum CodingKeys: String, CodingKey {
@@ -42,6 +49,13 @@ public struct TorchConfig: Codable, Equatable, Sendable {
         case emberMaxBytes = "ember_max_bytes"
         case emberMaxCount = "ember_max_count"
         case readMaxBlocks = "read_max_blocks"
+        case temperRssBytes = "temper_rss_bytes"
+        case temperCpuPercent = "temper_cpu_percent"
+        case temperWallSeconds = "temper_wall_seconds"
+        case maxConcurrency = "max_concurrency"
+        case hostRateMs = "host_rate_ms"
+        case respectRobots = "respect_robots"
+        case downloadAllow = "download_allow"
         case verbs
     }
 
@@ -56,6 +70,13 @@ public struct TorchConfig: Codable, Equatable, Sendable {
         emberMaxBytes: Int = 32 * 1024 * 1024,
         emberMaxCount: Int = 128,
         readMaxBlocks: Int = 80,
+        temperRssBytes: Int = 256 * 1024 * 1024,
+        temperCpuPercent: Double = 100,
+        temperWallSeconds: Double = 30,
+        maxConcurrency: Int = 4,
+        hostRateMs: Double = 250,
+        respectRobots: Bool = true,
+        downloadAllow: [String] = [],
         verbs: [String: JSONObject] = [:]
     ) {
         self.version = version
@@ -68,6 +89,13 @@ public struct TorchConfig: Codable, Equatable, Sendable {
         self.emberMaxBytes = emberMaxBytes
         self.emberMaxCount = emberMaxCount
         self.readMaxBlocks = readMaxBlocks
+        self.temperRssBytes = temperRssBytes
+        self.temperCpuPercent = temperCpuPercent
+        self.temperWallSeconds = temperWallSeconds
+        self.maxConcurrency = maxConcurrency
+        self.hostRateMs = hostRateMs
+        self.respectRobots = respectRobots
+        self.downloadAllow = downloadAllow
         self.verbs = verbs
     }
 
@@ -84,6 +112,13 @@ public struct TorchConfig: Codable, Equatable, Sendable {
         emberMaxBytes = try container.decodeIfPresent(Int.self, forKey: .emberMaxBytes) ?? defaults.emberMaxBytes
         emberMaxCount = try container.decodeIfPresent(Int.self, forKey: .emberMaxCount) ?? defaults.emberMaxCount
         readMaxBlocks = try container.decodeIfPresent(Int.self, forKey: .readMaxBlocks) ?? defaults.readMaxBlocks
+        temperRssBytes = try container.decodeIfPresent(Int.self, forKey: .temperRssBytes) ?? defaults.temperRssBytes
+        temperCpuPercent = try container.decodeIfPresent(Double.self, forKey: .temperCpuPercent) ?? defaults.temperCpuPercent
+        temperWallSeconds = try container.decodeIfPresent(Double.self, forKey: .temperWallSeconds) ?? defaults.temperWallSeconds
+        maxConcurrency = try container.decodeIfPresent(Int.self, forKey: .maxConcurrency) ?? defaults.maxConcurrency
+        hostRateMs = try container.decodeIfPresent(Double.self, forKey: .hostRateMs) ?? defaults.hostRateMs
+        respectRobots = try container.decodeIfPresent(Bool.self, forKey: .respectRobots) ?? defaults.respectRobots
+        downloadAllow = try container.decodeIfPresent([String].self, forKey: .downloadAllow) ?? defaults.downloadAllow
         verbs = try container.decodeIfPresent([String: JSONObject].self, forKey: .verbs) ?? defaults.verbs
     }
 
@@ -103,6 +138,13 @@ public struct TorchConfig: Codable, Equatable, Sendable {
             "ember_max_bytes": .int(emberMaxBytes),
             "ember_max_count": .int(emberMaxCount),
             "read_max_blocks": .int(readMaxBlocks),
+            "temper_rss_bytes": .int(temperRssBytes),
+            "temper_cpu_percent": .double(temperCpuPercent),
+            "temper_wall_seconds": .double(temperWallSeconds),
+            "max_concurrency": .int(maxConcurrency),
+            "host_rate_ms": .double(hostRateMs),
+            "respect_robots": .bool(respectRobots),
+            "download_allow": .array(downloadAllow.map(JSONValue.string)),
             "verbs": .object(verbs.mapValues(JSONValue.object)),
         ]
     }
@@ -119,6 +161,13 @@ public struct TorchConfig: Codable, Equatable, Sendable {
         case "ember_max_bytes": return .int(emberMaxBytes)
         case "ember_max_count": return .int(emberMaxCount)
         case "read_max_blocks": return .int(readMaxBlocks)
+        case "temper_rss_bytes": return .int(temperRssBytes)
+        case "temper_cpu_percent": return .double(temperCpuPercent)
+        case "temper_wall_seconds": return .double(temperWallSeconds)
+        case "max_concurrency": return .int(maxConcurrency)
+        case "host_rate_ms": return .double(hostRateMs)
+        case "respect_robots": return .bool(respectRobots)
+        case "download_allow": return .array(downloadAllow.map(JSONValue.string))
         case "verbs": return .object(verbs.mapValues(JSONValue.object))
         default:
             guard key.hasPrefix("verbs.") else { throw ConfigError.unknownKey(key) }
@@ -183,6 +232,45 @@ public struct TorchConfig: Codable, Equatable, Sendable {
                 throw ConfigError.invalidValue(key, "expected a positive block count")
             }
             readMaxBlocks = number
+        case "temper_rss_bytes":
+            guard let number = value.intValue, number > 0 else {
+                throw ConfigError.invalidValue(key, "expected a positive byte count")
+            }
+            temperRssBytes = number
+        case "temper_cpu_percent":
+            guard let number = value.doubleValue, number > 0 else {
+                throw ConfigError.invalidValue(key, "expected a positive percentage")
+            }
+            temperCpuPercent = number
+        case "temper_wall_seconds":
+            guard let number = value.doubleValue, number > 0 else {
+                throw ConfigError.invalidValue(key, "expected a positive number of seconds")
+            }
+            temperWallSeconds = number
+        case "max_concurrency":
+            guard let number = value.intValue, number > 0 else {
+                throw ConfigError.invalidValue(key, "expected a positive count")
+            }
+            maxConcurrency = number
+        case "host_rate_ms":
+            guard let number = value.doubleValue, number >= 0 else {
+                throw ConfigError.invalidValue(key, "expected a non-negative millisecond delay")
+            }
+            hostRateMs = number
+        case "respect_robots":
+            guard let flag = value.boolValue else {
+                throw ConfigError.invalidValue(key, "expected true or false")
+            }
+            respectRobots = flag
+        case "download_allow":
+            if let list = value.arrayValue {
+                downloadAllow = list.compactMap(\.stringValue)
+            } else if let text = value.stringValue {
+                downloadAllow = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty }
+            } else {
+                throw ConfigError.invalidValue(key, "expected an array or comma-separated list")
+            }
         case "verbs":
             guard let object = value.objectValue else {
                 throw ConfigError.invalidValue(key, "expected an object")
