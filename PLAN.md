@@ -275,6 +275,63 @@ so temper checks process-wide metrics at command boundaries (best effort).
   --dry`, `ash replay`, `fetch`, `snuff`, `down`) — passed.
 - `cargo test` not run: the Rust compiler was untouched.
 
+---
+
+# Plan — MCP browser actions and visual fallback (2026-12-13)
+
+## Goal
+
+Expose the existing browser-reading, interaction, and navigation verbs through
+`bt mcp`, and return `look` screenshots as native MCP image content.
+
+## What exists
+
+- The working tree is clean; recent commits shipped the v1.0 agent surface.
+- `Sources/bt/MCP.swift` exposes only `ignite`, `beam`, `click`, `flicker`, and
+  `snuff`, returning daemon responses as text.
+- The daemon already implements `outline`, `find`, `fill`, `press`, `select`,
+  `wait-for`, `back`, `forward`, `reload`, `goto`, and `look`.
+- `look` writes a PNG beneath `BlowtorchPaths.looksDirectory` and returns its
+  path and dimensions; the MCP bridge currently does not load or embed it.
+- `Tests/BTCliTests/CLITests.swift` contains focused MCP contract tests.
+
+## Inferred intent
+
+Complete the agent-facing browser workflow without duplicating browser logic:
+MCP tools should map to existing daemon verbs and preserve their wire responses.
+For visual fallback, retain the CLI's secure PNG-on-disk behavior while embedding
+that generated PNG as a standard MCP image content item.
+
+## Work breakdown
+
+- [x] Expand MCP tool schemas and request mappings for outline/find/fill/press/
+      select/wait-for/navigation and look; keep file upload and arbitrary JS out
+      of MCP to avoid granting implicit local-file or script execution.
+      - files: `Sources/bt/MCP.swift`
+      - check: tool listing and mapping tests cover every exposed verb/options.
+- [x] Return look output as text metadata plus native `image` content, loading
+      only PNGs directly inside the configured looks directory.
+      - files: `Sources/bt/MCP.swift`
+      - check: screenshot response includes PNG bytes and rejects paths outside
+        the looks directory.
+- [x] Update MCP tests and user-facing documentation.
+      - files: `Tests/BTCliTests/CLITests.swift`, `README.md`
+      - check: focused MCP tests and README describe the complete surface.
+
+## Validation
+
+- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --filter MCPTests`
+  — passed, 7 tests.
+- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build` — passed.
+- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test` — passed.
+
+## Risks / open questions
+
+- MCP consumers may differ in image support; use the standard MCP
+  `content: [{type: "image", data, mimeType}]` shape and retain text metadata.
+- Upload and arbitrary JavaScript remain available only through the existing
+  CLI, not newly exposed as MCP tools.
+
 ## Status
 
 All Phase 5–8 work is implemented and reachable from a public entry point. The
