@@ -30,16 +30,23 @@ public struct NavigationTiming: Equatable, Sendable {
         self.settledMs = settledMs
     }
 
-    public var jsonObject: JSONObject {
+    /// Serialize the phases. When `unreachedAsNull` is set (a navigation that
+    /// failed before completing), a phase still at its zero sentinel becomes
+    /// `null` so an agent sees "unknown" rather than "instant".
+    public func jsonObject(unreachedAsNull: Bool = false) -> JSONObject {
         [
-            "dns_ms": .int(dnsMs),
-            "connect_ms": .int(connectMs),
-            "tls_ms": .int(tlsMs),
-            "ttfb_ms": .int(ttfbMs),
-            "text_ms": .int(textMs),
-            "dom_ready_ms": .int(domReadyMs),
-            "settled_ms": .int(settledMs),
+            "dns_ms": phase(dnsMs, unreachedAsNull),
+            "connect_ms": phase(connectMs, unreachedAsNull),
+            "tls_ms": phase(tlsMs, unreachedAsNull),
+            "ttfb_ms": phase(ttfbMs, unreachedAsNull),
+            "text_ms": phase(textMs, unreachedAsNull),
+            "dom_ready_ms": phase(domReadyMs, unreachedAsNull),
+            "settled_ms": phase(settledMs, unreachedAsNull),
         ]
+    }
+
+    private func phase(_ milliseconds: Int, _ unreachedAsNull: Bool) -> JSONValue {
+        unreachedAsNull && milliseconds == 0 ? .null : .int(milliseconds)
     }
 }
 
@@ -741,9 +748,14 @@ public final class TorchSession: NSObject {
         }
         let elapsed = Int((Date().timeIntervalSince(navigationStartedAt) * 1000).rounded())
         var timing = lastTiming ?? NavigationTiming()
-        timing.textMs = elapsed
+        // `settled_ms` doubles as the wall clock for a failed navigation, but
+        // do not fabricate text/first-byte phases that never happened. They
+        // stay at the zero sentinel and serialize as `null`.
         timing.settledMs = elapsed
-        if timing.ttfbMs == 0 { timing.ttfbMs = elapsed }
+        if lastFailure == nil {
+            timing.textMs = elapsed
+            if timing.ttfbMs == 0 { timing.ttfbMs = elapsed }
+        }
         lastTiming = timing
         title = webView.title ?? title
         currentURL = webView.url ?? currentURL

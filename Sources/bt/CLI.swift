@@ -67,17 +67,7 @@ public enum CLI {
             return ExitCode.usage.rawValue
         }
 
-        let defaultTimeout: TimeInterval
-        switch verb {
-        case "ignite", "goto", "back", "forward", "reload", "read": defaultTimeout = 40
-        case "assay", "calibrate", "look", "wait-for", "flicker", "flame": defaultTimeout = 30
-        case "solder": defaultTimeout = 60
-        case "fume", "nozzle", "export-nozzle", "import-nozzle", "quench", "thaw", "ash", "gauge": defaultTimeout = 15
-        case "fetch": defaultTimeout = 60
-        case "cookies", "storage", "headers", "spark", "eval": defaultTimeout = 10
-        default: defaultTimeout = 8
-        }
-        let timeout = invocation.global.timeout ?? defaultTimeout
+        let timeout = clientTimeout(for: invocation, verb: verb)
         let client = DaemonClient(paths: paths, timeout: timeout)
 
         do {
@@ -119,6 +109,48 @@ public enum CLI {
                 format: format
             )
         }
+    }
+
+    /// Verbs whose `--timeout` is forwarded to the daemon as an in-page
+    /// deadline. The client deadline must outlive it, or the user sees a client
+    /// timeout for a navigation that is still running.
+    static let forwardedDeadlineVerbs: Set<String> = [
+        "ignite", "wait-for", "back", "forward", "reload", "goto", "spark", "flicker", "fetch",
+    ]
+
+    static func defaultClientTimeout(for verb: String) -> TimeInterval {
+        switch verb {
+        case "ignite", "goto", "back", "forward", "reload", "read": return 40
+        case "assay", "calibrate", "look", "wait-for", "flicker", "flame": return 30
+        case "solder": return 60
+        case "fume", "nozzle", "export-nozzle", "import-nozzle", "quench", "thaw", "ash", "gauge": return 15
+        case "fetch": return 60
+        case "cookies", "storage", "headers", "spark", "eval": return 10
+        default: return 8
+        }
+    }
+
+    /// The daemon-side deadline for verbs that forward `--timeout`, matching
+    /// the defaults `makeRequest` applies.
+    static func forwardedDeadline(for invocation: Invocation, verb: String) -> TimeInterval? {
+        guard forwardedDeadlineVerbs.contains(verb) else { return nil }
+        switch verb {
+        case "wait-for": return invocation.global.timeout ?? 10
+        case "spark", "eval": return invocation.global.timeout ?? 0.25
+        case "fetch": return invocation.global.timeout ?? 60
+        default: return invocation.global.timeout ?? 30
+        }
+    }
+
+    /// `ignite` and other navigation verbs use `--timeout` as the in-page
+    /// deadline. Keep the socket deadline strictly larger so a timed-out page
+    /// is reported as a navigation timeout with the navigation remedy.
+    static func clientTimeout(for invocation: Invocation, verb: String) -> TimeInterval {
+        let fallback = defaultClientTimeout(for: verb)
+        guard let deadline = forwardedDeadline(for: invocation, verb: verb) else {
+            return invocation.global.timeout ?? fallback
+        }
+        return max(fallback, deadline + 5)
     }
 
     static func makeRequest(

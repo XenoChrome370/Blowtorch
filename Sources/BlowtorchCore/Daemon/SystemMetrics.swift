@@ -24,17 +24,33 @@ public enum SystemMetrics {
     }
 
     public static func executableSizeBytes() -> Int {
-        let path = Bundle.main.executableURL?.path ?? CommandLine.arguments.first ?? ""
+        executableSizeBytes(
+            atPath: Bundle.main.executableURL?.path ?? CommandLine.arguments.first ?? ""
+        )
+    }
+
+    /// Size of the executable behind `path`. Resolves symlinks first so a cask
+    /// that links `blowtorchd` into a bin directory measures the real binary,
+    /// not the link itself.
+    public static func executableSizeBytes(atPath path: String) -> Int {
         guard !path.isEmpty,
-              let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+              let attributes = try? FileManager.default.attributesOfItem(
+                  atPath: URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+              ),
               let size = attributes[.size] as? NSNumber
         else { return 0 }
         return size.intValue
     }
 
     public static func executablePath() -> String {
-        Bundle.main.executableURL?.path
-            ?? URL(fileURLWithPath: CommandLine.arguments.first ?? "blowtorchd").standardizedFileURL.path
+        resolvedExecutablePath(
+            Bundle.main.executableURL?.path ?? CommandLine.arguments.first ?? "blowtorchd"
+        )
+    }
+
+    /// The real path behind an executable path, with symlinks resolved.
+    public static func resolvedExecutablePath(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
     }
 
     public static func webKitVersion() -> String {

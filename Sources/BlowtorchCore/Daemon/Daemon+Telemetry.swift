@@ -140,7 +140,7 @@ extension Daemon {
                 "session": .string(session.id),
                 "url": .string((session.webView.url ?? session.currentURL)?.absoluteString ?? ""),
                 "title": .string(session.title),
-                "timing": .object(session.flameTiming.jsonObject),
+                "timing": .object(session.flameTiming.jsonObject(unreachedAsNull: session.lastFailure != nil)),
             ])
         }
     }

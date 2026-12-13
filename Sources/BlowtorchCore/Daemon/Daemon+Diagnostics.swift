@@ -97,20 +97,8 @@ extension Daemon {
         let socket = socketFacts()
 
         var checks: [JSONObject] = []
-        checks.append(check(
-            name: "idle_rss",
-            pass: idleRSS <= 20 * 1024 * 1024,
-            detail: "idle daemon RSS must stay under 20 MB",
-            value: .int(idleRSS),
-            budget: .int(20 * 1024 * 1024)
-        ))
-        checks.append(check(
-            name: "resident_binary",
-            pass: resident <= 8 * 1024 * 1024,
-            detail: "resident binary must stay under 8 MB",
-            value: .int(resident),
-            budget: .int(8 * 1024 * 1024)
-        ))
+        checks.append(idleRssCheck(idleRSS))
+        checks.append(residentBinaryCheck(resident))
         checks.append(check(
             name: "socket_permissions",
             pass: socket["permissions"]?.stringValue == "0600",
@@ -147,6 +135,37 @@ extension Daemon {
             "checks": .array(checks.map(JSONValue.object)),
             "measured": .object(measured),
         ])
+    }
+
+    /// A size measurement that came back as zero means the reading failed, not
+    /// that the value fits every budget. Report that as a failed check with a
+    /// hint instead of letting it pass vacuously.
+    func idleRssCheck(_ idleRSS: Int) -> JSONObject {
+        let budget = 20 * 1024 * 1024
+        let measured = idleRSS > 0
+        return check(
+            name: "idle_rss",
+            pass: measured && idleRSS <= budget,
+            detail: measured
+                ? "idle daemon RSS must stay under 20 MB"
+                : "could not measure the daemon's RSS (got 0 bytes)",
+            value: .int(idleRSS),
+            budget: .int(budget)
+        )
+    }
+
+    func residentBinaryCheck(_ resident: Int) -> JSONObject {
+        let budget = 8 * 1024 * 1024
+        let measured = resident > 0
+        return check(
+            name: "resident_binary",
+            pass: measured && resident <= budget,
+            detail: measured
+                ? "resident binary must stay under 8 MB"
+                : "could not measure the resident binary (got 0 bytes); check the executable path",
+            value: .int(resident),
+            budget: .int(budget)
+        )
     }
 
     // MARK: - Tune

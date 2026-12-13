@@ -21,7 +21,7 @@ These are load-bearing. A proposal that violates one gets rejected, not schedule
 |---|---|---|
 | Idle daemon RSS | **≤ 20 MB** with a pilot light, 0 MB asleep | A browser an agent leaves running all day must cost less than the agent's own context window |
 | Resident binary size | **≤ 8 MB** on disk | `brew install` must feel like installing `jq`, not installing Chrome |
-| Cold command latency | **≤ 120 ms** (`bt status` with the daemon asleep) | Agents poll. A 400 ms poll tax adds up over a hundred calls |
+| Cold command latency | **≤ 120 ms** (`bt ps` with the daemon asleep) | Agents poll. A 400 ms poll tax adds up over a hundred calls |
 | Warm page open | **≤ 400 ms** to first text block | Text-first means the agent gets something useful before the page is finished |
 | Runtime dependency | **Apple WebKit only** | No Chromium, no Node, no bundled browser. System framework, public API |
 | Network behaviour | denies by default | No telemetry, no update pings, no phone-home. Local socket only, `chmod 600` |

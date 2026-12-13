@@ -137,7 +137,7 @@ public enum CommandTable {
         ),
         CommandSpec(
             name: "fill",
-            summary: "Type into a text field addressed by block id",
+            summary: "Type into a text field addressed by block id (use bt find to locate one)",
             usage: "bt fill <id> <bN> <text...>",
             example: "bt fill 4f2a b3 jane@example.com"
         ),

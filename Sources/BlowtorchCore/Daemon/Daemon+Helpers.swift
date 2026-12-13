@@ -98,7 +98,7 @@ extension Daemon {
         case .timeout:
             return Wire.failure(
                 .timeout,
-                message: "page timed out after \(Int(timeoutSeconds))s",
+                message: "navigation timed out after \(Int(timeoutSeconds))s",
                 hint: "retry with --timeout \(Int(timeoutSeconds) * 2)s or a lighter page"
             )
         case .transport(let message):

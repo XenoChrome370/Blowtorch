@@ -262,8 +262,8 @@ extension Daemon {
                         "url": .string(target.absoluteString),
                         "title": .string(session.title),
                         "status": .null,
-                        "timing": .object((session.lastTiming ?? NavigationTiming()).jsonObject),
-                        "flame": .object(session.flameTiming.jsonObject),
+                        "timing": .object((session.lastTiming ?? NavigationTiming()).jsonObject()),
+                        "flame": .object(session.flameTiming.jsonObject()),
                         "source": .string("mock"),
                         "mocked": .bool(true),
                     ])
@@ -295,8 +295,8 @@ extension Daemon {
                 "url": .string(outcome.url),
                 "title": .string(outcome.title),
                 "status": outcome.status.map(JSONValue.int) ?? .null,
-                "timing": .object((session.lastTiming ?? outcome.timing).jsonObject),
-                "flame": .object(session.flameTiming.jsonObject),
+                "timing": .object((session.lastTiming ?? outcome.timing).jsonObject()),
+                "flame": .object(session.flameTiming.jsonObject()),
                 "source": .string("network"),
             ])
         }

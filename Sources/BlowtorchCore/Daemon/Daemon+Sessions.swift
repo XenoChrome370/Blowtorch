@@ -87,7 +87,7 @@ extension Daemon {
             "source": .string(mock == nil ? "network" : "mock"),
             "truncated": .bool(false),
             "total_blocks": .int(0),
-            "timing": .object(outcome.timing.jsonObject),
+            "timing": .object(outcome.timing.jsonObject()),
             "private": .bool(privateBrowsing),
             "nozzle": .string(resolved.name),
             "blue": .bool(resolved.blue),
@@ -100,7 +100,7 @@ extension Daemon {
             case .timeout:
                 described = (
                     .timeout,
-                    "page timed out after \(Int(timeoutSeconds))s",
+                    "navigation timed out after \(Int(timeoutSeconds))s",
                     "retry with --timeout \(Int(timeoutSeconds) * 2)s or a lighter page"
                 )
             case .transport(let message):
@@ -113,7 +113,22 @@ extension Daemon {
                 )
             }
             log.error("ignite \(url.absoluteString) failed: \(described.1)")
+            // A failed ignition owns nothing. Tear down the page it created so
+            // it cannot linger in `bt ps` until the idle damper fires.
+            if let torn = await sessions.snuffSettled(id: outcome.sessionID) {
+                ash.append([
+                    "event": .string("teardown"),
+                    "verb": .string("ignite"),
+                    "session": .string(outcome.sessionID),
+                    "url": .string(outcome.url),
+                    "reason": .string("failure"),
+                    "rss_before": .int(torn.rssBefore),
+                    "rss_after": .int(torn.rssAfter),
+                ])
+                log.info("tore down failed ignite \(outcome.sessionID)")
+            }
             fields["failure"] = .string(String(describing: failure))
+            fields["timing"] = .object(outcome.timing.jsonObject(unreachedAsNull: true))
             return Wire.failure(described.0, message: described.1, hint: described.2, fields: fields)
         }
 
@@ -121,8 +136,8 @@ extension Daemon {
         if let session {
             await configureFlue(session, request: request, url: url)
             session.recordNetworkTiming(network)
-            fields["timing"] = .object((session.lastTiming ?? outcome.timing).jsonObject)
-            fields["flame"] = .object(session.flameTiming.jsonObject)
+            fields["timing"] = .object((session.lastTiming ?? outcome.timing).jsonObject())
+            fields["flame"] = .object(session.flameTiming.jsonObject())
 
             // Report the same beam window `bt read` would: the extractor has
             // already run, so the block count and truncation are real.

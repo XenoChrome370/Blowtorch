@@ -15,5 +15,10 @@ cask "blowtorch" do
 
   zap trash: [
     "~/.blowtorch",
+    "~/Library/WebKit/app.blowtorch.daemon",
+    "~/Library/HTTPStorages/app.blowtorch.daemon",
+    "~/Library/WebKit/blowtorchd",
+    "~/Library/HTTPStorages/blowtorchd",
+    "~/Library/Caches/blowtorchd",
   ]
 end

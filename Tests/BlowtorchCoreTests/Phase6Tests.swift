@@ -191,8 +191,8 @@ final class FlameTimingTests: XCTestCase {
         XCTAssertEqual(flame.textMs, 200)
         XCTAssertEqual(flame.domReadyMs, 120)
         XCTAssertEqual(flame.probe, "urlsession")
-        XCTAssertEqual(flame.phases.count, 7)
-        XCTAssertEqual(flame.jsonObject["text_ms"], .int(200))
+        XCTAssertEqual(flame.phases().count, 7)
+        XCTAssertEqual(flame.jsonObject()["text_ms"], .int(200))
     }
 
     func testFallsBackToWebKitPhases() {

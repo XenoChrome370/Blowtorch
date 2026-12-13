@@ -75,30 +75,36 @@ public struct FlameTiming: Equatable, Sendable {
         )
     }
 
-    /// The phase vector an agent can plot directly.
-    public var phases: [[String: JSONValue]] {
+    /// The phase vector an agent can plot directly. `unreachedAsNull` mirrors
+    /// `NavigationTiming.jsonObject(unreachedAsNull:)` so `timing` and
+    /// `flame.phases` describe the same unknowns the same way.
+    public func phases(unreachedAsNull: Bool = false) -> [[String: JSONValue]] {
         [
-            ["phase": .string("dns"), "ms": .int(dnsMs)],
-            ["phase": .string("connect"), "ms": .int(connectMs)],
-            ["phase": .string("tls"), "ms": .int(tlsMs)],
-            ["phase": .string("ttfb"), "ms": .int(ttfbMs)],
-            ["phase": .string("dom_ready"), "ms": .int(domReadyMs)],
-            ["phase": .string("text"), "ms": .int(textMs)],
-            ["phase": .string("settled"), "ms": .int(settledMs)],
+            ["phase": .string("dns"), "ms": phase(dnsMs, unreachedAsNull)],
+            ["phase": .string("connect"), "ms": phase(connectMs, unreachedAsNull)],
+            ["phase": .string("tls"), "ms": phase(tlsMs, unreachedAsNull)],
+            ["phase": .string("ttfb"), "ms": phase(ttfbMs, unreachedAsNull)],
+            ["phase": .string("dom_ready"), "ms": phase(domReadyMs, unreachedAsNull)],
+            ["phase": .string("text"), "ms": phase(textMs, unreachedAsNull)],
+            ["phase": .string("settled"), "ms": phase(settledMs, unreachedAsNull)],
         ]
     }
 
-    public var jsonObject: JSONObject {
+    private func phase(_ milliseconds: Int, _ unreachedAsNull: Bool) -> JSONValue {
+        unreachedAsNull && milliseconds == 0 ? .null : .int(milliseconds)
+    }
+
+    public func jsonObject(unreachedAsNull: Bool = false) -> JSONObject {
         [
-            "dns_ms": .int(dnsMs),
-            "connect_ms": .int(connectMs),
-            "tls_ms": .int(tlsMs),
-            "ttfb_ms": .int(ttfbMs),
-            "dom_ready_ms": .int(domReadyMs),
-            "text_ms": .int(textMs),
-            "settled_ms": .int(settledMs),
+            "dns_ms": phase(dnsMs, unreachedAsNull),
+            "connect_ms": phase(connectMs, unreachedAsNull),
+            "tls_ms": phase(tlsMs, unreachedAsNull),
+            "ttfb_ms": phase(ttfbMs, unreachedAsNull),
+            "dom_ready_ms": phase(domReadyMs, unreachedAsNull),
+            "text_ms": phase(textMs, unreachedAsNull),
+            "settled_ms": phase(settledMs, unreachedAsNull),
             "probe": probe.map(JSONValue.string) ?? .null,
-            "phases": .array(phases.map(JSONValue.object)),
+            "phases": .array(phases(unreachedAsNull: unreachedAsNull).map(JSONValue.object)),
         ]
     }
 }

@@ -88,7 +88,7 @@ final class EngineFactsTests: XCTestCase {
 
     func testTimingShape() {
         let timing = NavigationTiming(ttfbMs: 10, textMs: 20)
-        XCTAssertEqual(timing.jsonObject["text_ms"], .int(20))
-        XCTAssertEqual(timing.jsonObject["dns_ms"], .int(0))
+        XCTAssertEqual(timing.jsonObject()["text_ms"], .int(20))
+        XCTAssertEqual(timing.jsonObject()["dns_ms"], .int(0))
     }
 }

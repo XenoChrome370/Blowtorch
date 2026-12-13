@@ -112,7 +112,8 @@ public enum UnixSocketClient {
 public enum DaemonLauncher {
     public static func locate(
         executable: URL? = Bundle.main.executableURL,
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        applicationDirectories: [URL]? = nil
     ) -> URL? {
         var candidates: [URL] = []
         if let override = environment["BLOWTORCH_DAEMON"], !override.isEmpty {
@@ -124,6 +125,12 @@ public enum DaemonLauncher {
             candidates.append(directory.appendingPathComponent("blowtorchd.app/Contents/MacOS/blowtorchd"))
             candidates.append(directory.appendingPathComponent("../blowtorchd.app/Contents/MacOS/blowtorchd").standardizedFileURL)
             candidates.append(directory.appendingPathComponent("../Resources/blowtorchd").standardizedFileURL)
+        }
+        // The cask installs blowtorchd.app into an Applications directory while
+        // linking only `bt` into the brew prefix, so neither `bt`'s directory
+        // nor PATH contains a blowtorchd. Search the install locations too.
+        for directory in applicationDirectories ?? installedApplicationDirectories(environment: environment) {
+            candidates.append(directory.appendingPathComponent("blowtorchd.app/Contents/MacOS/blowtorchd"))
         }
         if let path = environment["PATH"] {
             for directory in path.split(separator: ":") {
@@ -138,6 +145,21 @@ public enum DaemonLauncher {
         return nil
     }
 
+    private static func installedApplicationDirectories(
+        environment: [String: String]
+    ) -> [URL] {
+        var directories: [URL] = []
+        if let home = environment["HOME"], !home.isEmpty {
+            directories.append(URL(fileURLWithPath: home).appendingPathComponent("Applications"))
+        } else {
+            directories.append(
+                FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
+            )
+        }
+        directories.append(URL(fileURLWithPath: "/Applications"))
+        return directories
+    }
+
     public static func start(
         paths: BlowtorchPaths,
         timeout: TimeInterval = 6
@@ -147,7 +169,7 @@ public enum DaemonLauncher {
         }
         guard let daemon = locate() else {
             throw ClientError.daemonMissing(
-                "blowtorchd was not found next to bt or on PATH (set BLOWTORCH_DAEMON)"
+                "blowtorchd was not found next to bt, inside an installed blowtorchd.app, or on PATH (set BLOWTORCH_DAEMON=/path/to/blowtorchd)"
             )
         }
         try paths.createDirectories()
@@ -250,7 +272,11 @@ public struct DaemonClient {
 
     private func map(_ error: ClientError) -> WireError {
         if case .timeout = error {
-            return WireError(.timeout, error.message, hint: "raise --timeout or check bt logs")
+            return WireError(
+                .timeout,
+                "client timed out after \(Int(timeout))s waiting for the daemon",
+                hint: "the navigation deadline may still be running; raise --timeout or check bt logs"
+            )
         }
         return WireError(
             .daemonUnavailable,
