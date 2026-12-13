@@ -147,8 +147,10 @@ daemon that can be talked to.
 - **Strike** — `blowtorchd` accessory app bundle + `bt` client, Unix socket,
   newline-delimited JSON request/response, 0600 socket, per-uid lockout.
 - **Ignite** / **Snuff** — session lifecycle. `bt ignite <url>` returns a session id, title,
-  final URL, status code and a coarse phase timing. `bt snuff <id>` tears the session down
-  and reports what it freed (`rss_before`, `rss_after`, `pages_surviving`).
+  final URL, status code and a coarse phase timing, plus the beam's `total_blocks`,
+  `truncated`, and `source` (`network` for a fetch, `mock` for `--mock`). `bt snuff <id>`
+  tears the session down and reports what it freed (`rss_before`, `rss_after`,
+  `pages_surviving`).
 - **Sessions list** — `bt ps` prints live sessions, age, last action, and RSS.
 - **Daemon control** — `bt up`, `bt down`, `bt restart`, `bt ping`, and `bt logs
   [--follow]`. The CLI still auto-starts the daemon, but an agent running a fleet wants
@@ -200,7 +202,8 @@ phase decides whether Blowtorch is usable, so it gets built before anything clev
   `bt upload <id> b12 <path>...` attaches files to a file input. Both are outline verbs,
   addressed by block id like everything else.
 - Truncation is a schema, not a surprise: every response carries `truncated`,
-  `total_blocks`, and a resume cursor.
+  `total_blocks`, and a resume cursor. `source` names where the beam came from:
+  `network`, `ember` (a warm cache hit), or `mock` (a Flue fixture).
 
 ### Phase 2 — Pilot light and Ember (v0.3)
 

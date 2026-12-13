@@ -84,7 +84,7 @@ extension Daemon {
             "title": .string(outcome.title),
             "status": outcome.status.map(JSONValue.int) ?? .null,
             "engine": .string(SystemMetrics.webKitVersion()),
-            "source": .string("network"),
+            "source": .string(mock == nil ? "network" : "mock"),
             "truncated": .bool(false),
             "total_blocks": .int(0),
             "timing": .object(outcome.timing.jsonObject),
@@ -123,6 +123,16 @@ extension Daemon {
             session.recordNetworkTiming(network)
             fields["timing"] = .object((session.lastTiming ?? outcome.timing).jsonObject)
             fields["flame"] = .object(session.flameTiming.jsonObject)
+
+            // Report the same beam window `bt read` would: the extractor has
+            // already run, so the block count and truncation are real.
+            let document = await session.extractBeam()
+            let beamURL = (session.webView.url ?? session.currentURL)?.absoluteString ?? outcome.url
+            ember.store(document, url: beamURL, title: session.title, nozzle: session.nozzleName)
+            if let window = try? document.window(cursor: nil, maxBlocks: configStore.config.readMaxBlocks) {
+                fields["truncated"] = .bool(window.truncated)
+                fields["total_blocks"] = .int(window.totalBlocks)
+            }
         }
 
         ash.append([
