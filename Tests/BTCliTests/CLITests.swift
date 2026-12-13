@@ -232,29 +232,123 @@ final class MCPTests: XCTestCase {
         )
         let tools = try XCTUnwrap(response?["result"]?["tools"]?.arrayValue)
         let names = tools.compactMap { $0["name"]?.stringValue }
-        XCTAssertEqual(names, ["ignite", "beam", "click", "flicker", "snuff"])
+        XCTAssertEqual(
+            names,
+            [
+                "ignite", "beam", "outline", "find", "click", "fill", "press",
+                "select", "wait_for", "back", "forward", "reload", "goto",
+                "look", "flicker", "snuff",
+            ]
+        )
         for tool in tools {
             XCTAssertEqual(tool["inputSchema"]?["type"]?.stringValue, "object")
         }
     }
 
-    func testToolCallMapsToReadVerb() throws {
+    func testBrowserToolsMapToDaemonVerbs() throws {
+        let cases: [(String, JSONObject, String, [String], JSONObject)] = [
+            ("beam", ["session": "4f2a", "max": 12, "cursor": "next", "refresh": true],
+             "read", ["4f2a"], ["max": 12, "cursor": "next", "refresh": true]),
+            ("outline", ["session": "4f2a"], "outline", ["4f2a"], [:]),
+            ("find", ["session": "4f2a", "text": "refund", "regex": true, "max": 5],
+             "find", ["4f2a", "refund"], ["regex": true, "max": 5]),
+            ("click", ["session": "4f2a", "block": "b2"], "click", ["4f2a", "b2"], [:]),
+            ("fill", ["session": "4f2a", "block": "b3", "text": "hello"],
+             "fill", ["4f2a", "b3", "hello"], [:]),
+            ("press", ["session": "4f2a", "key": "Enter", "on": "b3"],
+             "press", ["4f2a", "Enter"], ["on": "b3"]),
+            ("select", ["session": "4f2a", "block": "b4", "option": "Blue"],
+             "select", ["4f2a", "b4", "Blue"], [:]),
+            ("wait_for", ["session": "4f2a", "text": "Results", "timeout_ms": 4000, "poll_ms": 100],
+             "wait-for", ["4f2a", "Results"], ["timeout_ms": 4000, "poll_ms": 100]),
+            ("back", ["session": "4f2a"], "back", ["4f2a"], [:]),
+            ("forward", ["session": "4f2a"], "forward", ["4f2a"], [:]),
+            ("reload", ["session": "4f2a"], "reload", ["4f2a"], [:]),
+            ("goto", ["session": "4f2a", "url": "https://example.com"],
+             "goto", ["4f2a", "https://example.com"], [:]),
+            ("flicker", ["session": "4f2a", "since": "hash"], "flicker", ["4f2a"], ["since": "hash"]),
+        ]
+
+        for (name, arguments, verb, expectedArguments, expectedOptions) in cases {
+            var captured: WireRequest?
+            let response = MCP.handle(
+                [
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": ["name": .string(name), "arguments": .object(arguments)],
+                ],
+                send: sender { captured = $0 }
+            )
+            XCTAssertEqual(captured?.verb, verb, name)
+            XCTAssertEqual(captured?.arguments, expectedArguments, name)
+            XCTAssertEqual(captured?.options, expectedOptions, name)
+            let result = try XCTUnwrap(response?["result"]?.objectValue)
+            XCTAssertEqual(result["isError"]?.boolValue, false, name)
+        }
+    }
+
+    func testLookReturnsNativeImageContent() throws {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MCPTests-\(UUID().uuidString)", isDirectory: true)
+        let paths = BlowtorchPaths(root: home)
+        try paths.createDirectories()
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        let png = Data([137, 80, 78, 71, 13, 10, 26, 10])
+        let file = paths.looksDirectory.appendingPathComponent("4f2a-1.png")
+        try png.write(to: file)
         var captured: WireRequest?
         let response = MCP.handle(
             [
                 "jsonrpc": "2.0",
-                "id": 3,
+                "id": 5,
                 "method": "tools/call",
-                "params": ["name": "beam", "arguments": .object(["session": .string("4f2a")])],
+                "params": [
+                    "name": "look",
+                    "arguments": ["session": "4f2a", "full": true],
+                ],
             ],
-            send: sender { captured = $0 }
+            send: { request in
+                captured = request
+                return Wire.success(["path": .string(file.path), "width": .int(1), "height": .int(1)])
+            },
+            paths: paths
         )
-        XCTAssertEqual(captured?.verb, "read")
-        XCTAssertEqual(captured?.arguments, ["4f2a"])
+
+        XCTAssertEqual(captured?.verb, "look")
+        XCTAssertEqual(captured?.options, ["full": .bool(true)])
         let result = try XCTUnwrap(response?["result"]?.objectValue)
-        XCTAssertEqual(result["isError"]?.boolValue, false)
-        let text = try XCTUnwrap(result["content"]?.arrayValue?.first?["text"]?.stringValue)
-        XCTAssertTrue(text.contains("4f2a"))
+        let content = try XCTUnwrap(result["content"]?.arrayValue)
+        let image = try XCTUnwrap(content.last?.objectValue)
+        XCTAssertEqual(image["type"]?.stringValue, "image")
+        XCTAssertEqual(image["mimeType"]?.stringValue, "image/png")
+        let encoded = try XCTUnwrap(image["data"]?.stringValue)
+        let decoded = try XCTUnwrap(Data(base64Encoded: encoded))
+        XCTAssertEqual(decoded, png)
+    }
+
+    func testLookRejectsScreenshotPathsOutsideLooksDirectory() throws {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MCPTests-\(UUID().uuidString)", isDirectory: true)
+        let paths = BlowtorchPaths(root: home)
+        try paths.createDirectories()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let outside = home.appendingPathComponent("outside.png")
+        try Data([1]).write(to: outside)
+
+        let response = MCP.handle(
+            [
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": ["name": "look", "arguments": ["session": "4f2a"]],
+            ],
+            send: { _ in Wire.success(["path": .string(outside.path)]) },
+            paths: paths
+        )
+        let result = try XCTUnwrap(response?["result"]?.objectValue)
+        XCTAssertEqual(result["isError"]?.boolValue, true)
     }
 
     func testToolErrorIsReportedAsData() throws {

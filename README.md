@@ -335,9 +335,12 @@ snuff
 ```
 
 `bt mcp` speaks Model Context Protocol over stdio. It exposes `ignite`, `beam`
-(`read`), `click`, `flicker`, and `snuff` as JSON-schema tools — one process, no
-HTTP, no port allocation. Everything still goes through the same socket and
-daemon.
+(`read`), `outline`, `find`, `click`, `fill`, `press`, `select`, `wait_for`,
+`back`, `forward`, `reload`, `goto`, `look`, `flicker`, and `snuff` as
+JSON-schema tools — one process, no HTTP, no port allocation. `look` returns
+the screenshot as native MCP image content alongside its metadata. Every tool
+still goes through the same socket and daemon. File upload and arbitrary
+JavaScript remain CLI-only.
 
 ## SDKs and the frozen contract
 
