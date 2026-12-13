@@ -37,7 +37,6 @@ extension Daemon {
             "would_drop": .array(sessions.sessionIDs().map(JSONValue.string)),
             "ember_entries": .int(ember.count),
             "ember_bytes": .int(ember.totalBytes),
-            "ember_retained": .bool(true),
         ]
         if applied { fields["applied"] = .bool(true) }
         return Wire.success(fields)
