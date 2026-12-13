@@ -83,6 +83,7 @@ public final class TorchSession: NSObject {
     private var didFinishLoading = false
     private var pendingStatus: Int?
     private var navigationStartedAt = Date()
+    private var pendingUploadFiles: [URL]?
 
     public init(
         id: String,
@@ -115,6 +116,7 @@ public final class TorchSession: NSObject {
 
         PageConfiguration.tune(webView)
         webView.navigationDelegate = self
+        webView.uiDelegate = self
         window.isReleasedWhenClosed = false
         window.isOpaque = false
         window.alphaValue = 0
@@ -128,15 +130,167 @@ public final class TorchSession: NSObject {
         timeout: TimeInterval,
         preheat: Bool
     ) async -> IgniteOutcome {
-        lastActionAt = Date()
         currentURL = url
         title = ""
         status = nil
-        pendingStatus = nil
+        NavigationPreheat.shared.expect(url, enabled: preheat)
+        beginNavigation(timeout: timeout)
+
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            self.continuation = continuation
+            webView.load(URLRequest(url: url))
+        }
+
+        await finalizeNavigation()
+        return currentOutcome(fallbackURL: url)
+    }
+
+    // MARK: - Agent surface
+
+    public enum NavigationDirection {
+        case back
+        case forward
+        case reload
+        case goto(URL)
+    }
+
+    public struct PageActionResult: Equatable, Sendable {
+        public var result: String
+        public var url: String
+        public var title: String
+        public var navigated: Bool
+
+        public var jsonObject: JSONObject {
+            [
+                "result": .string(result),
+                "url": .string(url),
+                "title": .string(title),
+                "navigated": .bool(navigated),
+            ]
+        }
+    }
+
+    /// Move an existing session without a new ignite. Returns nil when the
+    /// history has nothing to move to.
+    public func navigate(_ direction: NavigationDirection, timeout: TimeInterval) async -> IgniteOutcome? {
+        switch direction {
+        case .back:
+            guard webView.canGoBack else { return nil }
+        case .forward:
+            guard webView.canGoForward else { return nil }
+        case .reload:
+            break
+        case .goto(let url):
+            currentURL = url
+            NavigationPreheat.shared.expect(url, enabled: true)
+        }
+
+        beginNavigation(timeout: timeout)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            self.continuation = continuation
+            switch direction {
+            case .back: webView.goBack()
+            case .forward: webView.goForward()
+            case .reload: webView.reload()
+            case .goto(let url): webView.load(URLRequest(url: url))
+            }
+        }
+        await finalizeNavigation()
+        return currentOutcome()
+    }
+
+    /// Walk the DOM, assign stable block ids, and stamp them so later actions
+    /// can address `bN` directly.
+    public func extractBeam() async -> BeamDocument {
+        guard let (nodes, html) = await BeamExtractor.walk(webView) else { return .empty }
+        let document = BeamDocument.assemble(nodes, html: html)
+        let map = Dictionary(uniqueKeysWithValues: document.blocks.map { ($0.key, $0.id) })
+        _ = try? await webView.evaluateJavaScript(PageScript.stamp(map))
+        return document
+    }
+
+    public func click(_ block: String) async -> PageActionResult {
+        let before = webView.url
+        let result = await perform(PageScript.click(block))
+        await settle()
+        return actionResult(result, before: before)
+    }
+
+    public func fill(_ block: String, text: String) async -> PageActionResult {
+        let before = webView.url
+        let result = await perform(PageScript.fill(block, text: text))
+        await settle()
+        return actionResult(result, before: before)
+    }
+
+    public func select(_ block: String, option: String) async -> PageActionResult {
+        let before = webView.url
+        let result = await perform(PageScript.select(block, option: option))
+        await settle()
+        return actionResult(result, before: before)
+    }
+
+    public func press(_ key: String, block: String?) async -> PageActionResult {
+        let before = webView.url
+        let result = await perform(PageScript.press(key: key, blockID: block))
+        await settle()
+        return actionResult(result, before: before)
+    }
+
+    /// Attach local files to a file input. WebKit asks its UI delegate for the
+    /// selected URLs; we answer that request with the paths the agent named.
+    public func upload(_ block: String, files: [URL]) async -> PageActionResult {
+        let before = webView.url
+        pendingUploadFiles = files
+        let result = await perform(PageScript.upload(block))
+        if result != "ok" {
+            pendingUploadFiles = nil
+            return actionResult(result, before: before)
+        }
+        let deadline = Date().addingTimeInterval(3)
+        while pendingUploadFiles != nil, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let delivered = pendingUploadFiles == nil
+        pendingUploadFiles = nil
+        await settle(timeout: 1)
+        return actionResult(delivered ? "ok" : "panel-timeout", before: before)
+    }
+
+    /// PNG bytes for `bt look`. Never inlined in a response; written to disk by
+    /// the daemon.
+    public func snapshot(fullWidth: Bool) async -> (data: Data, width: Int, height: Int)? {
+        let configuration = WKSnapshotConfiguration()
+        configuration.rect = webView.bounds
+        if fullWidth,
+           let value = try? await webView.evaluateJavaScript("document.documentElement.scrollWidth"),
+           let width = value as? NSNumber
+        {
+            configuration.snapshotWidth = width
+        }
+        return await withCheckedContinuation { continuation in
+            webView.takeSnapshot(with: configuration) { image, _ in
+                guard let image,
+                      let tiff = image.tiffRepresentation,
+                      let rep = NSBitmapImageRep(data: tiff),
+                      let data = rep.representation(using: .png, properties: [:])
+                else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                continuation.resume(returning: (data, rep.pixelsWide, rep.pixelsHigh))
+            }
+        }
+    }
+
+    // MARK: - Navigation helpers
+
+    private func beginNavigation(timeout: TimeInterval) {
+        lastActionAt = Date()
         lastFailure = nil
         didFinishLoading = false
+        pendingStatus = nil
         navigationStartedAt = Date()
-        NavigationPreheat.shared.expect(url, enabled: preheat)
 
         if let timeoutTask { timeoutTask.cancel() }
         timeoutTask = Task { [weak self] in
@@ -147,12 +301,9 @@ public final class TorchSession: NSObject {
                 self?.finish(failure: .timeout)
             }
         }
+    }
 
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            self.continuation = continuation
-            webView.load(URLRequest(url: url))
-        }
-
+    private func finalizeNavigation() async {
         if title.isEmpty, lastFailure == nil {
             if let value = try? await webView.evaluateJavaScript("document.title"),
                let string = value as? String
@@ -160,10 +311,9 @@ public final class TorchSession: NSObject {
                 title = string.trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
-        if title.isEmpty, let host = (webView.url ?? url).host {
+        if title.isEmpty, let host = (webView.url ?? currentURL)?.host {
             title = host
         }
-
         lastTiming = NavigationTiming(
             dnsMs: 0,
             connectMs: 0,
@@ -171,7 +321,10 @@ public final class TorchSession: NSObject {
             ttfbMs: lastTiming?.ttfbMs ?? 0,
             textMs: lastTiming?.textMs ?? 0
         )
-        let finalURL = (webView.url ?? currentURL ?? url).absoluteString
+    }
+
+    private func currentOutcome(fallbackURL: URL? = nil) -> IgniteOutcome {
+        let finalURL = (webView.url ?? currentURL ?? fallbackURL)?.absoluteString ?? ""
         return IgniteOutcome(
             sessionID: id,
             url: finalURL,
@@ -179,6 +332,37 @@ public final class TorchSession: NSObject {
             status: status,
             timing: lastTiming ?? NavigationTiming(),
             failure: lastFailure
+        )
+    }
+
+    private func perform(_ script: String) async -> String {
+        do {
+            let value = try await webView.evaluateJavaScript(script)
+            return value as? String ?? "ok"
+        } catch {
+            return "error"
+        }
+    }
+
+    /// Give a click or key press a moment to start and finish any navigation it
+    /// triggers. Extraction is deliberately not attempted while loading.
+    private func settle(timeout: TimeInterval = 2) async {
+        lastActionAt = Date()
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        let deadline = Date().addingTimeInterval(timeout)
+        while webView.isLoading, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 40_000_000)
+        }
+        try? await Task.sleep(nanoseconds: 60_000_000)
+    }
+
+    private func actionResult(_ result: String, before: URL?) -> PageActionResult {
+        let after = webView.url
+        return PageActionResult(
+            result: result,
+            url: after?.absoluteString ?? "",
+            title: webView.title ?? title,
+            navigated: before != after
         )
     }
 
@@ -238,6 +422,22 @@ public final class TorchSession: NSObject {
             self.continuation = nil
             continuation.resume()
         }
+    }
+}
+
+extension TorchSession: WKUIDelegate {
+    public func webView(
+        _ webView: WKWebView,
+        runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping ([URL]?) -> Void
+    ) {
+        guard let files = pendingUploadFiles else {
+            completionHandler(nil)
+            return
+        }
+        pendingUploadFiles = nil
+        completionHandler(files)
     }
 }
 

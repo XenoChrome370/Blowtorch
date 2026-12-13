@@ -26,6 +26,9 @@ public struct TorchConfig: Codable, Equatable, Sendable {
     public var rssCeilingBytes: Int
     public var blockAds: Bool
     public var preheat: Bool
+    public var emberMaxBytes: Int
+    public var emberMaxCount: Int
+    public var readMaxBlocks: Int
     public var verbs: [String: JSONObject]
 
     public enum CodingKeys: String, CodingKey {
@@ -36,6 +39,9 @@ public struct TorchConfig: Codable, Equatable, Sendable {
         case rssCeilingBytes = "rss_ceiling_bytes"
         case blockAds = "block_ads"
         case preheat
+        case emberMaxBytes = "ember_max_bytes"
+        case emberMaxCount = "ember_max_count"
+        case readMaxBlocks = "read_max_blocks"
         case verbs
     }
 
@@ -47,6 +53,9 @@ public struct TorchConfig: Codable, Equatable, Sendable {
         rssCeilingBytes: Int = 20 * 1024 * 1024,
         blockAds: Bool = true,
         preheat: Bool = true,
+        emberMaxBytes: Int = 32 * 1024 * 1024,
+        emberMaxCount: Int = 128,
+        readMaxBlocks: Int = 80,
         verbs: [String: JSONObject] = [:]
     ) {
         self.version = version
@@ -56,6 +65,9 @@ public struct TorchConfig: Codable, Equatable, Sendable {
         self.rssCeilingBytes = rssCeilingBytes
         self.blockAds = blockAds
         self.preheat = preheat
+        self.emberMaxBytes = emberMaxBytes
+        self.emberMaxCount = emberMaxCount
+        self.readMaxBlocks = readMaxBlocks
         self.verbs = verbs
     }
 
@@ -69,6 +81,9 @@ public struct TorchConfig: Codable, Equatable, Sendable {
         rssCeilingBytes = try container.decodeIfPresent(Int.self, forKey: .rssCeilingBytes) ?? defaults.rssCeilingBytes
         blockAds = try container.decodeIfPresent(Bool.self, forKey: .blockAds) ?? defaults.blockAds
         preheat = try container.decodeIfPresent(Bool.self, forKey: .preheat) ?? defaults.preheat
+        emberMaxBytes = try container.decodeIfPresent(Int.self, forKey: .emberMaxBytes) ?? defaults.emberMaxBytes
+        emberMaxCount = try container.decodeIfPresent(Int.self, forKey: .emberMaxCount) ?? defaults.emberMaxCount
+        readMaxBlocks = try container.decodeIfPresent(Int.self, forKey: .readMaxBlocks) ?? defaults.readMaxBlocks
         verbs = try container.decodeIfPresent([String: JSONObject].self, forKey: .verbs) ?? defaults.verbs
     }
 
@@ -85,6 +100,9 @@ public struct TorchConfig: Codable, Equatable, Sendable {
             "rss_ceiling_bytes": .int(rssCeilingBytes),
             "block_ads": .bool(blockAds),
             "preheat": .bool(preheat),
+            "ember_max_bytes": .int(emberMaxBytes),
+            "ember_max_count": .int(emberMaxCount),
+            "read_max_blocks": .int(readMaxBlocks),
             "verbs": .object(verbs.mapValues(JSONValue.object)),
         ]
     }
@@ -98,6 +116,9 @@ public struct TorchConfig: Codable, Equatable, Sendable {
         case "rss_ceiling_bytes": return .int(rssCeilingBytes)
         case "block_ads": return .bool(blockAds)
         case "preheat": return .bool(preheat)
+        case "ember_max_bytes": return .int(emberMaxBytes)
+        case "ember_max_count": return .int(emberMaxCount)
+        case "read_max_blocks": return .int(readMaxBlocks)
         case "verbs": return .object(verbs.mapValues(JSONValue.object))
         default:
             guard key.hasPrefix("verbs.") else { throw ConfigError.unknownKey(key) }
@@ -147,6 +168,21 @@ public struct TorchConfig: Codable, Equatable, Sendable {
                 throw ConfigError.invalidValue(key, "expected true or false")
             }
             preheat = flag
+        case "ember_max_bytes":
+            guard let number = value.intValue, number > 0 else {
+                throw ConfigError.invalidValue(key, "expected a positive byte count")
+            }
+            emberMaxBytes = number
+        case "ember_max_count":
+            guard let number = value.intValue, number > 0 else {
+                throw ConfigError.invalidValue(key, "expected a positive count")
+            }
+            emberMaxCount = number
+        case "read_max_blocks":
+            guard let number = value.intValue, number > 0 else {
+                throw ConfigError.invalidValue(key, "expected a positive block count")
+            }
+            readMaxBlocks = number
         case "verbs":
             guard let object = value.objectValue else {
                 throw ConfigError.invalidValue(key, "expected an object")

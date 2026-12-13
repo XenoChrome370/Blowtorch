@@ -86,6 +86,126 @@ public enum CommandTable {
             example: "bt ps --json"
         ),
         CommandSpec(
+            name: "read",
+            summary: "Read a page as markdown/text with stable block ids",
+            usage: "bt read <id|url> [--max N] [--cursor bN] [--refresh]",
+            flags: [
+                CommandFlag("--max", value: "N", "blocks per response (default read_max_blocks)"),
+                CommandFlag("--cursor", value: "bN", "resume after this block id"),
+                CommandFlag("--refresh", "ignore an ember cache entry and fetch the page again"),
+            ],
+            example: "bt read 4f2a --format markdown"
+        ),
+        CommandSpec(
+            name: "outline",
+            summary: "Print headings and interactive elements, one per line",
+            usage: "bt outline <id> [--max N] [--cursor bN]",
+            flags: [
+                CommandFlag("--max", value: "N", "rows per response"),
+                CommandFlag("--cursor", value: "bN", "resume after this block id"),
+            ],
+            example: "bt outline 4f2a"
+        ),
+        CommandSpec(
+            name: "find",
+            summary: "Find block ids matching text (literal by default)",
+            usage: "bt find <id> <text> [--regex] [--max N] [--cursor bN]",
+            flags: [
+                CommandFlag("--regex", "treat the query as a case-insensitive regular expression"),
+                CommandFlag("--max", value: "N", "matches per response"),
+                CommandFlag("--cursor", value: "bN", "resume after this block id"),
+            ],
+            example: "bt find 4f2a refund"
+        ),
+        CommandSpec(
+            name: "click",
+            summary: "Click an element addressed by block id",
+            usage: "bt click <id> <bN>",
+            example: "bt click 4f2a b12"
+        ),
+        CommandSpec(
+            name: "fill",
+            summary: "Type into a text field addressed by block id",
+            usage: "bt fill <id> <bN> <text...>",
+            example: "bt fill 4f2a b3 jane@example.com"
+        ),
+        CommandSpec(
+            name: "press",
+            summary: "Press a key, optionally on a block",
+            usage: "bt press <id> <key> [--on bN]",
+            flags: [CommandFlag("--on", value: "bN", "focus this block before pressing")],
+            example: "bt press 4f2a Enter"
+        ),
+        CommandSpec(
+            name: "select",
+            summary: "Choose an option in a select addressed by block id",
+            usage: "bt select <id> <bN> <option>",
+            example: "bt select 4f2a b6 Blue"
+        ),
+        CommandSpec(
+            name: "upload",
+            summary: "Attach local files to a file input addressed by block id",
+            usage: "bt upload <id> <bN> <path>...",
+            example: "bt upload 4f2a b7 ./resume.pdf"
+        ),
+        CommandSpec(
+            name: "wait-for",
+            summary: "Poll a page until text appears",
+            usage: "bt wait-for <id> <text> [--timeout 10s]",
+            example: "bt wait-for 4f2a Results"
+        ),
+        CommandSpec(
+            name: "back",
+            summary: "Navigate an existing session back",
+            usage: "bt back <id>",
+            example: "bt back 4f2a"
+        ),
+        CommandSpec(
+            name: "forward",
+            summary: "Navigate an existing session forward",
+            usage: "bt forward <id>",
+            example: "bt forward 4f2a"
+        ),
+        CommandSpec(
+            name: "reload",
+            summary: "Reload an existing session",
+            usage: "bt reload <id>",
+            example: "bt reload 4f2a"
+        ),
+        CommandSpec(
+            name: "goto",
+            summary: "Navigate an existing session to a URL",
+            usage: "bt goto <id> <url>",
+            example: "bt goto 4f2a https://example.com"
+        ),
+        CommandSpec(
+            name: "look",
+            summary: "Capture a screenshot to a file and print its path",
+            usage: "bt look <id> [--full]",
+            flags: [CommandFlag("--full", "capture the document width, not just the viewport")],
+            example: "bt look 4f2a"
+        ),
+        CommandSpec(
+            name: "damper",
+            summary: "Report or set the idle window and memory floor",
+            usage: "bt damper [--set <duration>]",
+            flags: [CommandFlag("--set", value: "duration", "set damper_seconds, e.g. 15m")],
+            example: "bt damper --set 15m"
+        ),
+        CommandSpec(
+            name: "ember",
+            summary: "List or drop the warm page cache",
+            usage: "bt ember list | drop <url> | drop --all",
+            flags: [CommandFlag("--all", "drop every ember entry")],
+            example: "bt ember list"
+        ),
+        CommandSpec(
+            name: "preheat",
+            summary: "Resolve DNS for a URL the next navigation will use",
+            usage: "bt preheat <url>",
+            example: "bt preheat https://example.com"
+        ),
+        CommandSpec(
             name: "up",
             summary: "Start the daemon if it is not already running",
             usage: "bt up",

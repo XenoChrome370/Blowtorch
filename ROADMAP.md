@@ -172,6 +172,11 @@ daemon that can be talked to.
 
 ### Phase 1 — Beam (v0.2)
 
+> **Status: complete.** `read`, `outline`, `find`, `click`, `fill`, `press`,
+> `wait-for`, `select`, `upload`, `back`, `forward`, `reload`, `goto`, and `look`
+> are implemented in the daemon and CLI. Blocks carry stable ids and every
+> response carries the truncation schema.
+
 **The beam** is the light the torch throws on the page: what the agent actually sees. This
 phase decides whether Blowtorch is usable, so it gets built before anything clever.
 
@@ -198,6 +203,11 @@ phase decides whether Blowtorch is usable, so it gets built before anything clev
   `total_blocks`, and a resume cursor.
 
 ### Phase 2 — Pilot light and Ember (v0.3)
+
+> **Status: complete.** Ember caches serialized DOM + extracted blocks by URL
+> with count/byte eviction; `read` reports `"source": "ember"` on a hit and
+> `--refresh` bypasses it. `damper` reports/sets the idle window, and `preheat`
+> warms DNS. The script-level `@preheat` manifest lands with the Phase 7 runner.
 
 - **Pilot light** — a resident-but-idle daemon holding one warm WebKit process pool, so
   the first command after an hour of silence still costs ~200 ms instead of ~1.5 s. The

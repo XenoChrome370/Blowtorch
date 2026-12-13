@@ -19,6 +19,7 @@ let package = Package(
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("WebKit"),
+                .linkedFramework("Network"),
             ]
         ),
         .executableTarget(

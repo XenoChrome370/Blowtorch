@@ -7,9 +7,9 @@ native content-rule blocking, pre-resolved hosts — and drops the window. Pages
 off-screen `WKWebView`s inside a resident daemon, and a thin `bt` client opens, lists,
 and tears them down over a Unix socket. See [ROADMAP.md](ROADMAP.md) for the full design.
 
-> **Status: Phase 0 (v0.1, “Strike”).** The Xcode application is gone. The repository is
-> a SwiftPM package with four targets, the engine files moved into `BlowtorchCore`, and
-> the daemon/CLI contract described below is working. Beam extraction starts in Phase 1.
+> **Status: Phase 2 (v0.3, “Pilot light and Ember”).** The Beam surface (`read`,
+> `outline`, `find`, form actions, navigation, `look`) is wired through the daemon and
+> CLI, and Ember caches recently read pages under `~/.blowtorch/ember`. Phase 3 is next.
 
 ## Shape
 
@@ -74,7 +74,10 @@ BLOWTORCH_DAEMON="$PWD/build/blowtorchd.app/Contents/MacOS/blowtorchd" build/bin
 
 ```bash
 bt ignite https://example.com --json
-bt ps
+bt read 4f2a --format markdown      # blocks carry stable ids
+bt outline 4f2a                    # headings + interactive elements
+bt find 4f2a refund                # matching block ids
+bt click 4f2a b12                  # act by block id
 bt snuff 4f2a
 bt assay
 bt calibrate
@@ -90,6 +93,16 @@ interface; see `bt help` or the CLI contract in [ROADMAP.md](ROADMAP.md#cli-cont
 | `ignite <url>` | Open a URL in a new off-screen session; returns id, title, final URL, status, timing |
 | `snuff <id>` / `snuff --all` | Tear sessions down; reports `rss_before`, `rss_after`, `pages_surviving` |
 | `ps` | List live sessions, age, last action, RSS |
+| `read <id\|url>` | Page as markdown/text with stable block ids; `--max`, `--cursor`, `--refresh` |
+| `outline <id>` | Headings and interactive elements, one line each |
+| `find <id> <text>` | Matching block ids plus context; literal by default, `--regex` opt-in |
+| `click` / `fill` / `press` / `select` / `upload` | Act on a block id from an outline |
+| `wait-for <id> <text>` | Poll until text appears |
+| `back` / `forward` / `reload` / `goto` | Move an existing session without a new ignite |
+| `look <id>` | Write a PNG to `~/.blowtorch/looks` and print the path |
+| `damper [--set 15m]` | Report or set the idle window and memory floor |
+| `ember list\|drop [--all]` | Inspect or clear the warm page cache |
+| `preheat <url>` | Warm DNS for the next navigation |
 | `up` / `down` / `restart` | Own the daemon lifecycle |
 | `ping` | Daemon pid, uptime, and live session count |
 | `logs [--follow] [--lines N]` | Print the daemon log |
@@ -113,6 +126,8 @@ Everything lives under `~/.blowtorch` (override with `BLOWTORCH_HOME`):
 | `config.json` | Tune values, mode `0600` |
 | `blowtorchd.log` | Diagnostics; `bt logs` reads it |
 | `cache/` | WebKit's compiled content-rule cache |
+| `ember/` | Serialized DOM + beam for recently read pages, keyed by URL |
+| `looks/` | PNG snapshots written by `bt look`; never inlined |
 
 The idle watchdog quenches every session and exits after `damper_seconds` (default 600)
 with no requests. The daemon accepts exactly one request per connection and answers with
@@ -129,6 +144,9 @@ one line of sorted-key NDJSON.
   "rss_ceiling_bytes": 20971520,
   "block_ads": true,
   "preheat": true,
+  "ember_max_bytes": 33554432,
+  "ember_max_count": 128,
+  "read_max_blocks": 80,
   "verbs": {}
 }
 ```
@@ -136,6 +154,28 @@ one line of sorted-key NDJSON.
 `bt tune set` parses JSON scalars, so `true`, `900`, and `markdown` do the obvious thing;
 anything else is a string. Per-verb defaults use dotted keys such as
 `bt tune set verbs.ignite.private true`.
+
+## Beam and Ember
+
+`read` walks the DOM, emits headings, paragraphs, list items, links, and form
+controls, and assigns stable `b1`, `b2`, … ids. A re-read of an unchanged page
+assigns the same ids, so an agent can act by id instead of guessing selectors.
+Every response carries `truncated`, `total_blocks`, and a `cursor` to resume;
+`--format text|markdown|outline` picks the surface, and `--json` carries all of
+them plus the raw blocks.
+
+Actions (`click`, `fill`, `press`, `select`, `upload`) address a block id and
+report `navigated`, the new URL, and the page title. A navigation verb
+(`goto`, `back`, `forward`, `reload`) reuses the session, so a script does not
+pay for a fresh id. Block ids are stamped by the most recent `read`/`outline`/
+`find`/`wait-for`; re-read after a navigation.
+
+Ember stores the serialized DOM and extracted blocks for each read under
+`~/.blowtorch/ember`, bounded by `ember_max_count` and `ember_max_bytes`,
+evicting oldest-first. `bt read <url>` on a hit returns without touching the
+network and reports `"source": "ember"`; `--refresh` forces a fetch. Uploads
+use WebKit's file-panel delegate, which is the programmatic equivalent of a
+person choosing the named files.
 
 ## Blocklist
 

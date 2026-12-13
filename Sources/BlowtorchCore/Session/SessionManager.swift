@@ -90,7 +90,11 @@ public final class SessionManager {
         order.compactMap { sessions[$0]?.summary }
     }
 
+    public func session(id: String) -> TorchSession? { sessions[id] }
+
     public func sessionIDs() -> [String] { order }
+
+    public var allSessions: [TorchSession] { order.compactMap { sessions[$0] } }
 
     public var newestTextMs: Int? { lastTextMs }
 

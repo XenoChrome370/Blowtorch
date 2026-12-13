@@ -18,6 +18,7 @@ public enum ErrorCode: String, Sendable, CaseIterable {
     case badArguments = "bad_arguments"
     case pageFailure = "page_failure"
     case notFound = "not_found"
+    case blockNotFound = "block_not_found"
     case temperCeiling = "temper_ceiling"
     case policyRefused = "policy_refused"
     case daemonUnavailable = "daemon_unavailable"
@@ -31,7 +32,7 @@ public enum ErrorCode: String, Sendable, CaseIterable {
         switch self {
         case .badArguments: return .usage
         case .pageFailure, .timeout: return .pageFailure
-        case .notFound: return .notFound
+        case .notFound, .blockNotFound: return .notFound
         case .temperCeiling: return .temperCeiling
         case .policyRefused, .daemonBusy: return .policyRefused
         case .daemonUnavailable: return .daemonUnavailable
@@ -151,5 +152,5 @@ public struct WireRequest: Equatable, Sendable {
 }
 
 public enum BlowtorchVersion {
-    public static let current = "0.1.0"
+    public static let current = "0.3.0"
 }

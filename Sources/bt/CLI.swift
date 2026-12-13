@@ -64,8 +64,8 @@ public enum CLI {
 
         let defaultTimeout: TimeInterval
         switch verb {
-        case "ignite": defaultTimeout = 40
-        case "assay", "calibrate": defaultTimeout = 30
+        case "ignite", "goto", "back", "forward", "reload", "read": defaultTimeout = 40
+        case "assay", "calibrate", "look", "wait-for": defaultTimeout = 30
         default: defaultTimeout = 8
         }
         let timeout = invocation.global.timeout ?? defaultTimeout
@@ -123,6 +123,79 @@ public enum CLI {
             options["all"] = .bool(invocation.flag("--all"))
             return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
         case "tune":
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "read", "outline":
+            guard let target = invocation.arguments.first else {
+                throw ParseError.message("\(verb) needs a session id or URL")
+            }
+            if let raw = invocation.value("--max") {
+                guard let max = Int(raw), max > 0 else {
+                    throw ParseError.message("--max must be a positive integer")
+                }
+                options["max"] = .int(max)
+            }
+            if let cursor = invocation.value("--cursor") {
+                options["cursor"] = .string(cursor)
+            }
+            if invocation.flag("--refresh") {
+                options["refresh"] = .bool(true)
+            }
+            return WireRequest(verb: verb, arguments: [target], options: options)
+        case "find":
+            guard invocation.arguments.count >= 2 else {
+                throw ParseError.message("find needs a session id and text")
+            }
+            if invocation.flag("--regex") {
+                options["regex"] = .bool(true)
+            }
+            if let raw = invocation.value("--max") {
+                guard let max = Int(raw), max > 0 else {
+                    throw ParseError.message("--max must be a positive integer")
+                }
+                options["max"] = .int(max)
+            }
+            if let cursor = invocation.value("--cursor") {
+                options["cursor"] = .string(cursor)
+            }
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "click", "fill", "select", "upload":
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "press":
+            if let on = invocation.value("--on") {
+                options["on"] = .string(on)
+            }
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "wait-for":
+            let timeout = invocation.global.timeout ?? 10
+            options["timeout_ms"] = .int(Int(timeout * 1000))
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "back", "forward", "reload", "goto":
+            guard invocation.arguments.first != nil else {
+                throw ParseError.message("\(verb) needs a session id")
+            }
+            if verb == "goto", invocation.arguments.count < 2 {
+                throw ParseError.message("goto needs a session id and URL")
+            }
+            let timeout = invocation.global.timeout ?? 30
+            options["timeout_ms"] = .int(Int(timeout * 1000))
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "look":
+            if invocation.flag("--full") {
+                options["full"] = .bool(true)
+            }
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "damper":
+            if let raw = invocation.value("--set") {
+                guard let seconds = ArgumentParser.parseDuration(raw) else {
+                    throw ParseError.message("--set must look like 900, 15m, or 90s")
+                }
+                options["seconds"] = .double(seconds)
+            }
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "ember":
+            options["all"] = .bool(invocation.flag("--all"))
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "preheat":
             return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
         default:
             return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
@@ -310,14 +383,33 @@ public enum CLI {
 
     @discardableResult
     private static func emit(_ response: JSONObject, format: OutputFormat) -> Int32 {
-        if format.isMachine {
+        switch format {
+        case .json, .ndjson:
             if let line = try? NDJSON.encodeLineString(response) {
                 writeStdout(line)
             } else {
                 writeStderr("bt: could not encode response\n")
                 return ExitCode.internalError.rawValue
             }
-        } else {
+        case .text:
+            if Wire.isOK(response), let text = response["text"]?.stringValue {
+                writeStdout(text)
+            } else {
+                writeStdout(human(response))
+            }
+        case .markdown:
+            if Wire.isOK(response), let markdown = response["markdown"]?.stringValue {
+                writeStdout(markdown)
+            } else {
+                writeStdout(human(response))
+            }
+        case .outline:
+            if Wire.isOK(response), let outline = response["outline"]?.arrayValue {
+                writeStdout(outline.compactMap(\.stringValue).joined(separator: "\n"))
+            } else {
+                writeStdout(human(response))
+            }
+        case .human:
             writeStdout(human(response))
         }
 
@@ -344,6 +436,62 @@ public enum CLI {
             return lines.joined(separator: "\n")
         }
 
+        if let matches = object["matches"]?.arrayValue {
+            if matches.isEmpty { return "no matches" }
+            return matches.compactMap { $0["line"]?.stringValue }.joined(separator: "\n")
+        }
+        if let markdown = object["markdown"]?.stringValue, !markdown.isEmpty {
+            return markdown
+        }
+        if let outline = object["outline"]?.arrayValue, object["matches"] == nil {
+            if outline.isEmpty { return "no outline blocks" }
+            return outline.compactMap(\.stringValue).joined(separator: "\n")
+        }
+        if let result = object["result"]?.stringValue {
+            var line = result
+            if let block = object["block"]?.stringValue { line += " \(block)" }
+            if let session = object["session"]?.stringValue { line += "  session \(session)" }
+            if object["navigated"]?.boolValue == true, let url = object["url"]?.stringValue {
+                line += "  -> \(url)"
+            }
+            return line
+        }
+        if let block = object["block"]?.stringValue, object["session"] != nil {
+            return "\(block)  \(object["text"]?.stringValue ?? "")"
+        }
+        if let path = object["path"]?.stringValue, let bytes = object["bytes"]?.intValue {
+            let width = object["width"]?.intValue ?? 0
+            let height = object["height"]?.intValue ?? 0
+            return "\(path)  \(formatBytes(bytes))  \(width)x\(height)"
+        }
+        if let entries = object["entries"]?.arrayValue {
+            if entries.isEmpty { return "ember cache is empty" }
+            var lines = ["URL  BLOCKS  BYTES  AGE"]
+            for item in entries {
+                guard let entry = item.objectValue else { continue }
+                lines.append(
+                    "\(entry["url"]?.stringValue ?? "")  "
+                        + "\(entry["blocks"]?.intValue ?? 0)  "
+                        + "\(formatBytes(entry["bytes"]?.intValue ?? 0))  "
+                        + formatSeconds(entry["age_seconds"]?.doubleValue ?? 0)
+                )
+            }
+            lines.append("\(entries.count) entry(s), \(formatBytes(object["bytes"]?.intValue ?? 0)) / \(formatBytes(object["max_bytes"]?.intValue ?? 0))")
+            return lines.joined(separator: "\n")
+        }
+        if let window = object["damper_seconds"]?.doubleValue {
+            var lines: [String] = []
+            if object["applied"]?.boolValue == true {
+                lines.append("damper set to \(formatSeconds(window))")
+            }
+            lines.append("damper \(formatSeconds(window))  idle \(formatSeconds(object["idle_seconds"]?.doubleValue ?? 0))  fires in \(formatSeconds(object["fires_in_seconds"]?.doubleValue ?? 0))")
+            lines.append("  memory floor \(formatBytes(object["memory_floor_bytes"]?.intValue ?? 0))  idle rss \(formatBytes(object["idle_rss_bytes"]?.intValue ?? 0))")
+            lines.append("  \(object["session_count"]?.intValue ?? 0) session(s) would drop; \(object["ember_entries"]?.intValue ?? 0) ember entries retained")
+            return lines.joined(separator: "\n")
+        }
+        if let dropped = object["dropped"]?.intValue {
+            return "dropped \(dropped) ember entr\(dropped == 1 ? "y" : "ies")"
+        }
         if let checks = object["checks"]?.arrayValue {
             var lines = ["\(object["pass"]?.boolValue == true ? "PASS" : "FAIL")  constraint table"]
             lines.append(contentsOf: renderChecks(checks))

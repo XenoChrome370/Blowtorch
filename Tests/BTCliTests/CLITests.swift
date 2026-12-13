@@ -28,6 +28,27 @@ final class ArgumentParserTests: XCTestCase {
         XCTAssertThrowsError(try ArgumentParser.parse(["--format", "yaml", "ps"]))
     }
 
+    func testParsesBeamAndPilotLightFlags() throws {
+        let find = try ArgumentParser.parse([
+            "find", "4f2a", "refund", "--regex", "--max", "5", "--cursor", "b9",
+        ])
+        XCTAssertTrue(find.flag("--regex"))
+        XCTAssertEqual(find.value("--max"), "5")
+        XCTAssertEqual(find.value("--cursor"), "b9")
+        XCTAssertEqual(find.arguments, ["4f2a", "refund"])
+
+        let press = try ArgumentParser.parse(["press", "4f2a", "enter", "--on", "b3"])
+        XCTAssertEqual(press.value("--on"), "b3")
+        XCTAssertEqual(press.arguments, ["4f2a", "enter"])
+
+        let damper = try ArgumentParser.parse(["damper", "--set", "15m"])
+        XCTAssertEqual(damper.value("--set"), "15m")
+
+        let read = try ArgumentParser.parse(["read", "https://example.com", "--refresh", "--format", "text"])
+        XCTAssertTrue(read.flag("--refresh"))
+        XCTAssertEqual(read.global.format, .text)
+    }
+
     func testDurations() {
         XCTAssertEqual(ArgumentParser.parseDuration("8s"), 8)
         XCTAssertEqual(ArgumentParser.parseDuration("250ms"), 0.25)
@@ -38,6 +59,17 @@ final class ArgumentParserTests: XCTestCase {
 }
 
 final class DocumentationTests: XCTestCase {
+    func testBeamVerbsAreRegistered() {
+        let expected = [
+            "read", "outline", "find", "click", "fill", "press", "select",
+            "upload", "wait-for", "back", "forward", "reload", "goto", "look",
+            "damper", "ember", "preheat",
+        ]
+        for verb in expected {
+            XCTAssertNotNil(CommandTable.spec(for: verb), "missing spec for \(verb)")
+        }
+    }
+
     func testHelpListsEveryVerbAndGlobalFlag() {
         let overview = Help.overview()
         for verb in CommandTable.names {

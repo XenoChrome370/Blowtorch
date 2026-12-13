@@ -45,9 +45,17 @@ public struct BlowtorchPaths: Equatable, Sendable {
         root.appendingPathComponent("cache", isDirectory: true)
     }
 
+    public var emberDirectory: URL {
+        root.appendingPathComponent("ember", isDirectory: true)
+    }
+
+    public var looksDirectory: URL {
+        root.appendingPathComponent("looks", isDirectory: true)
+    }
+
     public func createDirectories() throws {
         let manager = FileManager.default
-        for directory in [root, runDirectory, cacheDirectory] {
+        for directory in [root, runDirectory, cacheDirectory, emberDirectory, looksDirectory] {
             try manager.createDirectory(at: directory, withIntermediateDirectories: true)
             try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
         }

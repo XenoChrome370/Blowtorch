@@ -63,6 +63,7 @@ final class WireTests: XCTestCase {
         XCTAssertEqual(ErrorCode.timeout.exitCode, .pageFailure)
         XCTAssertEqual(ErrorCode.policyRefused.exitCode, .policyRefused)
         XCTAssertEqual(ErrorCode.daemonUnavailable.exitCode, .daemonUnavailable)
+        XCTAssertEqual(ErrorCode.blockNotFound.exitCode, .notFound)
         XCTAssertEqual(ErrorCode.internalError.exitCode, .internalError)
     }
 

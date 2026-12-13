@@ -25,6 +25,7 @@ public final class Daemon {
     private let configStore: ConfigStore
     private let contentRules = ContentRuleStore.shared
     private let sessions = SessionManager()
+    private let ember: EmberStore
 
     private var server: UnixSocketServer?
     private var idleTimer: Timer?
@@ -39,6 +40,7 @@ public final class Daemon {
         self.paths = paths
         self.log = logger
         self.configStore = ConfigStore(paths: paths, log: logger)
+        self.ember = EmberStore(directory: paths.emberDirectory)
     }
 
     // MARK: - Lifecycle
@@ -154,8 +156,11 @@ public final class Daemon {
     // MARK: - Request dispatch
 
     private func handle(_ object: JSONObject) async -> JSONObject {
+        let previousActivity = lastActivity
         lastActivity = Date()
         configStore.reloadIfChanged()
+        ember.maxBytes = configStore.config.emberMaxBytes
+        ember.maxCount = configStore.config.emberMaxCount
 
         guard let request = WireRequest(object: object) else {
             return Wire.failure(.badArguments, message: "request is missing a verb")
@@ -181,6 +186,34 @@ public final class Daemon {
             return await calibrate()
         case "tune":
             return tune(request)
+        case "read":
+            return await read(request)
+        case "outline":
+            return await outline(request)
+        case "find":
+            return await find(request)
+        case "click":
+            return await click(request)
+        case "fill":
+            return await fill(request)
+        case "select":
+            return await select(request)
+        case "press":
+            return await press(request)
+        case "upload":
+            return await upload(request)
+        case "wait-for":
+            return await waitFor(request)
+        case "back", "forward", "reload", "goto":
+            return await navigate(request, verb: request.verb)
+        case "look":
+            return await look(request)
+        case "damper":
+            return damper(request, idleSince: previousActivity)
+        case "ember":
+            return emberCommand(request)
+        case "preheat":
+            return preheat(request)
         default:
             return Wire.failure(
                 .badArguments,
@@ -562,7 +595,536 @@ public final class Daemon {
         }
     }
 
+    // MARK: - Beam
+
+    private func read(_ request: WireRequest) async -> JSONObject {
+        let maxBlocks = request.options["max"]?.intValue ?? configStore.config.readMaxBlocks
+        let cursor = request.options["cursor"]?.stringValue
+        let refresh = request.options["refresh"]?.boolValue ?? false
+
+        guard let raw = request.arguments.first ?? request.options["session"]?.stringValue else {
+            return Wire.failure(.badArguments, message: "read needs a session id or URL", hint: "bt ps")
+        }
+
+        if let session = sessions.session(id: raw) {
+            let document = await session.extractBeam()
+            let url = (session.webView.url ?? session.currentURL)?.absoluteString ?? ""
+            ember.store(document, url: url, title: session.title)
+            return beamResponse(
+                document: document,
+                session: session.id,
+                url: url,
+                title: session.title,
+                cursor: cursor,
+                maxBlocks: maxBlocks,
+                source: "network"
+            )
+        }
+
+        guard let url = Self.normalizeURL(raw) else {
+            return Wire.failure(.notFound, message: "no session \(raw)", hint: "bt ps, or pass a URL")
+        }
+
+        if !refresh, let cached = ember.entry(forURL: url.absoluteString) {
+            return beamResponse(
+                document: cached.document,
+                session: nil,
+                url: cached.url,
+                title: cached.title,
+                cursor: cursor,
+                maxBlocks: maxBlocks,
+                source: "ember"
+            )
+        }
+
+        // A URL with no ember entry opens a session, reads it, and leaves it
+        // alive so the agent can continue with actions.
+        await contentRules.prepare(blockAds: configStore.config.blockAds)
+        let outcome = await sessions.ignite(
+            url: url,
+            privateBrowsing: false,
+            blockAds: configStore.config.blockAds,
+            contentRules: contentRules,
+            preheat: configStore.config.preheat,
+            timeout: 30
+        )
+        if let failure = outcome.failure {
+            return failureResponse(failure, timeoutSeconds: 30)
+        }
+        guard let session = sessions.session(id: outcome.sessionID) else {
+            return Wire.failure(.internalError, message: "new session \(outcome.sessionID) vanished")
+        }
+        let document = await session.extractBeam()
+        ember.store(document, url: outcome.url, title: outcome.title)
+        return beamResponse(
+            document: document,
+            session: session.id,
+            url: outcome.url,
+            title: outcome.title,
+            cursor: cursor,
+            maxBlocks: maxBlocks,
+            source: "network"
+        )
+    }
+
+    private func beamResponse(
+        document: BeamDocument,
+        session: String?,
+        url: String,
+        title: String,
+        cursor: String?,
+        maxBlocks: Int,
+        source: String
+    ) -> JSONObject {
+        do {
+            let window = try document.window(cursor: cursor, maxBlocks: maxBlocks)
+            var fields = window.jsonFields
+            fields["session"] = session.map(JSONValue.string) ?? .null
+            fields["url"] = .string(url)
+            fields["title"] = .string(title)
+            fields["source"] = .string(source)
+            return Wire.success(fields)
+        } catch BeamError.unknownCursor(let block) {
+            return Wire.failure(.blockNotFound, message: "no block \(block)", hint: "omit --cursor to start over")
+        } catch {
+            return Wire.failure(.internalError, message: error.localizedDescription)
+        }
+    }
+
+    private func outline(_ request: WireRequest) async -> JSONObject {
+        let maxBlocks = request.options["max"]?.intValue ?? configStore.config.readMaxBlocks
+        let cursor = request.options["cursor"]?.stringValue
+        switch requireSession(request, verb: "outline") {
+        case .failure(let response):
+            return response
+        case .found(let session):
+            let document = await session.extractBeam()
+            let url = (session.webView.url ?? session.currentURL)?.absoluteString ?? ""
+            ember.store(document, url: url, title: session.title)
+            do {
+                let window = try document.outlineWindow(cursor: cursor, maxBlocks: maxBlocks)
+                var fields = window.jsonFields
+                fields["session"] = .string(session.id)
+                fields["url"] = .string(url)
+                fields["title"] = .string(session.title)
+                fields["source"] = .string("network")
+                fields["text"] = .string(window.outline.joined(separator: "\n"))
+                return Wire.success(fields)
+            } catch BeamError.unknownCursor(let block) {
+                return Wire.failure(.blockNotFound, message: "no block \(block)", hint: "omit --cursor to start over")
+            } catch {
+                return Wire.failure(.internalError, message: error.localizedDescription)
+            }
+        }
+    }
+
+    private func find(_ request: WireRequest) async -> JSONObject {
+        switch requireSession(request, verb: "find") {
+        case .failure(let response):
+            return response
+        case .found(let session):
+            let query = request.arguments.dropFirst().joined(separator: " ")
+            guard !query.isEmpty else {
+                return Wire.failure(.badArguments, message: "find needs text", hint: "bt find \(session.id) refund")
+            }
+            let regex = request.options["regex"]?.boolValue ?? false
+            let maxMatches = request.options["max"]?.intValue ?? 50
+            let cursor = request.options["cursor"]?.stringValue
+            let document = await session.extractBeam()
+            do {
+                let result = try document.find(query: query, regex: regex, cursor: cursor, maxMatches: maxMatches)
+                var fields = result.jsonFields
+                fields["session"] = .string(session.id)
+                fields["url"] = .string((session.webView.url ?? session.currentURL)?.absoluteString ?? "")
+                fields["title"] = .string(session.title)
+                fields["source"] = .string("network")
+                return Wire.success(fields)
+            } catch BeamError.badPattern(let pattern) {
+                return Wire.failure(.badArguments, message: "invalid regular expression: \(pattern)", hint: "omit --regex for a literal match")
+            } catch BeamError.unknownCursor(let block) {
+                return Wire.failure(.blockNotFound, message: "no block \(block)", hint: "omit --cursor to start over")
+            } catch {
+                return Wire.failure(.internalError, message: error.localizedDescription)
+            }
+        }
+    }
+
+    // MARK: - Actions
+
+    private func runAction(
+        _ request: WireRequest,
+        verb: String,
+        action: (TorchSession, String) async -> TorchSession.PageActionResult
+    ) async -> JSONObject {
+        switch requireSession(request, verb: verb) {
+        case .failure(let response):
+            return response
+        case .found(let session):
+            guard request.arguments.count >= 2 else {
+                return Wire.failure(.badArguments, message: "\(verb) needs a block id", hint: "bt outline \(session.id)")
+            }
+            let block = request.arguments[1]
+            guard PageScript.isBlockID(block) else {
+                return Wire.failure(.badArguments, message: "not a block id: \(block)", hint: "bt outline \(session.id)")
+            }
+            let result = await action(session, block)
+            ember.drop(url: (session.webView.url ?? session.currentURL)?.absoluteString ?? "")
+            return actionResponse(sessionID: session.id, block: block, result: result)
+        }
+    }
+
+    private func click(_ request: WireRequest) async -> JSONObject {
+        await runAction(request, verb: "click") { session, block in
+            await session.click(block)
+        }
+    }
+
+    private func fill(_ request: WireRequest) async -> JSONObject {
+        switch requireSession(request, verb: "fill") {
+        case .failure(let response):
+            return response
+        case .found(let session):
+            guard request.arguments.count >= 3 else {
+                return Wire.failure(.badArguments, message: "fill needs a block id and text", hint: "bt fill \(session.id) b3 hello")
+            }
+            let block = request.arguments[1]
+            guard PageScript.isBlockID(block) else {
+                return Wire.failure(.badArguments, message: "not a block id: \(block)", hint: "bt outline \(session.id)")
+            }
+            let text = request.arguments[2...].joined(separator: " ")
+            let result = await session.fill(block, text: text)
+            ember.drop(url: (session.webView.url ?? session.currentURL)?.absoluteString ?? "")
+            return actionResponse(sessionID: session.id, block: block, result: result)
+        }
+    }
+
+    private func select(_ request: WireRequest) async -> JSONObject {
+        switch requireSession(request, verb: "select") {
+        case .failure(let response):
+            return response
+        case .found(let session):
+            guard request.arguments.count >= 3 else {
+                return Wire.failure(.badArguments, message: "select needs a block id and option", hint: "bt select \(session.id) b4 Blue")
+            }
+            let block = request.arguments[1]
+            guard PageScript.isBlockID(block) else {
+                return Wire.failure(.badArguments, message: "not a block id: \(block)", hint: "bt outline \(session.id)")
+            }
+            let result = await session.select(block, option: request.arguments[2])
+            ember.drop(url: (session.webView.url ?? session.currentURL)?.absoluteString ?? "")
+            return actionResponse(sessionID: session.id, block: block, result: result)
+        }
+    }
+
+    private func press(_ request: WireRequest) async -> JSONObject {
+        switch requireSession(request, verb: "press") {
+        case .failure(let response):
+            return response
+        case .found(let session):
+            guard request.arguments.count >= 2 else {
+                return Wire.failure(.badArguments, message: "press needs a key", hint: "bt press \(session.id) Enter")
+            }
+            guard let key = PageScript.canonicalKey(request.arguments[1]) else {
+                return Wire.failure(.badArguments, message: "unknown key '\(request.arguments[1])'", hint: "Enter, Escape, Tab, Backspace, Space, Arrow*")
+            }
+            let block = request.options["on"]?.stringValue
+            if let block, !PageScript.isBlockID(block) {
+                return Wire.failure(.badArguments, message: "not a block id: \(block)", hint: "bt outline \(session.id)")
+            }
+            let result = await session.press(key, block: block)
+            ember.drop(url: (session.webView.url ?? session.currentURL)?.absoluteString ?? "")
+            return actionResponse(sessionID: session.id, block: block, result: result)
+        }
+    }
+
+    private func upload(_ request: WireRequest) async -> JSONObject {
+        switch requireSession(request, verb: "upload") {
+        case .failure(let response):
+            return response
+        case .found(let session):
+            guard request.arguments.count >= 3 else {
+                return Wire.failure(.badArguments, message: "upload needs a block id and file paths", hint: "bt upload \(session.id) b7 ./resume.pdf")
+            }
+            let block = request.arguments[1]
+            guard PageScript.isBlockID(block) else {
+                return Wire.failure(.badArguments, message: "not a block id: \(block)", hint: "bt outline \(session.id)")
+            }
+            let files = request.arguments[2...].map { URL(fileURLWithPath: $0) }
+            for file in files where !FileManager.default.fileExists(atPath: file.path) {
+                return Wire.failure(.badArguments, message: "no such file: \(file.path)", hint: "pass local paths")
+            }
+            let result = await session.upload(block, files: files)
+            ember.drop(url: (session.webView.url ?? session.currentURL)?.absoluteString ?? "")
+            return actionResponse(sessionID: session.id, block: block, result: result)
+        }
+    }
+
+    private func waitFor(_ request: WireRequest) async -> JSONObject {
+        switch requireSession(request, verb: "wait-for") {
+        case .failure(let response):
+            return response
+        case .found(let session):
+            let text = request.arguments.dropFirst().joined(separator: " ")
+            guard !text.isEmpty else {
+                return Wire.failure(.badArguments, message: "wait-for needs text", hint: "bt wait-for \(session.id) Results")
+            }
+            let timeout = max(0.1, (request.options["timeout_ms"]?.doubleValue ?? 10_000) / 1000)
+            let poll = max(0.05, (request.options["poll_ms"]?.doubleValue ?? 200) / 1000)
+            let deadline = Date().addingTimeInterval(timeout)
+            while Date() < deadline {
+                let document = await session.extractBeam()
+                if let block = document.blocks.first(where: { matches($0, text) }) {
+                    ember.store(
+                        document,
+                        url: (session.webView.url ?? session.currentURL)?.absoluteString ?? "",
+                        title: session.title
+                    )
+                    return Wire.success([
+                        "session": .string(session.id),
+                        "block": .string(block.id),
+                        "text": .string(block.text.isEmpty ? block.name : block.text),
+                        "url": .string((session.webView.url ?? session.currentURL)?.absoluteString ?? ""),
+                        "title": .string(session.title),
+                    ])
+                }
+                try? await Task.sleep(nanoseconds: UInt64(poll * 1_000_000_000))
+            }
+            return Wire.failure(
+                .timeout,
+                message: "'\(text)' did not appear within \(Int(timeout))s",
+                hint: "raise --timeout or check bt logs"
+            )
+        }
+    }
+
+    private func matches(_ block: BeamBlock, _ text: String) -> Bool {
+        let haystack = [block.text, block.name, block.value ?? ""].joined(separator: "\n")
+        return haystack.range(of: text, options: [.caseInsensitive]) != nil
+    }
+
+    // MARK: - Navigation
+
+    private func navigate(_ request: WireRequest, verb: String) async -> JSONObject {
+        switch requireSession(request, verb: verb) {
+        case .failure(let response):
+            return response
+        case .found(let session):
+            let timeout = max(1, (request.options["timeout_ms"]?.doubleValue ?? 30_000) / 1000)
+            let direction: TorchSession.NavigationDirection
+            switch verb {
+            case "back":
+                direction = .back
+            case "forward":
+                direction = .forward
+            case "reload":
+                direction = .reload
+            case "goto":
+                guard request.arguments.count >= 2, let url = Self.normalizeURL(request.arguments[1]) else {
+                    return Wire.failure(.badArguments, message: "goto needs an http(s) URL", hint: "bt goto \(session.id) https://example.com")
+                }
+                direction = .goto(url)
+            default:
+                return Wire.failure(.badArguments, message: "unknown navigation verb \(verb)")
+            }
+
+            guard let outcome = await session.navigate(direction, timeout: timeout) else {
+                return Wire.failure(.notFound, message: "session \(session.id) has no \(verb) history", hint: "bt ps")
+            }
+            if let failure = outcome.failure {
+                return failureResponse(failure, timeoutSeconds: timeout)
+            }
+            ember.drop(url: outcome.url)
+            return Wire.success([
+                "session": .string(session.id),
+                "url": .string(outcome.url),
+                "title": .string(outcome.title),
+                "status": outcome.status.map(JSONValue.int) ?? .null,
+                "timing": .object(outcome.timing.jsonObject),
+                "source": .string("network"),
+            ])
+        }
+    }
+
+    // MARK: - Look
+
+    private func look(_ request: WireRequest) async -> JSONObject {
+        switch requireSession(request, verb: "look") {
+        case .failure(let response):
+            return response
+        case .found(let session):
+            let full = request.options["full"]?.boolValue ?? false
+            guard let shot = await session.snapshot(fullWidth: full) else {
+                return Wire.failure(.pageFailure, message: "could not capture the page")
+            }
+            let stamp = Int(Date().timeIntervalSince1970 * 1000)
+            let file = paths.looksDirectory.appendingPathComponent("\(session.id)-\(stamp).png")
+            do {
+                try shot.data.write(to: file, options: .atomic)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            } catch {
+                return Wire.failure(.internalError, message: "could not write \(file.path): \(error.localizedDescription)")
+            }
+            return Wire.success([
+                "session": .string(session.id),
+                "path": .string(file.path),
+                "bytes": .int(shot.data.count),
+                "width": .int(shot.width),
+                "height": .int(shot.height),
+                "url": .string((session.webView.url ?? session.currentURL)?.absoluteString ?? ""),
+                "title": .string(session.title),
+            ])
+        }
+    }
+
+    // MARK: - Pilot light
+
+    private func damper(_ request: WireRequest, idleSince: Date) -> JSONObject {
+        var applied = false
+        if let seconds = request.options["seconds"]?.doubleValue {
+            guard seconds > 0 else {
+                return Wire.failure(.badArguments, message: "damper needs a positive duration")
+            }
+            do {
+                _ = try configStore.set(.double(seconds), for: "damper_seconds")
+                applied = true
+                log.info("damper set to \(Int(seconds))s")
+            } catch {
+                return Wire.failure(.badArguments, message: error.localizedDescription)
+            }
+        }
+
+        let window = configStore.config.damperSeconds
+        let idle = max(0, Date().timeIntervalSince(idleSince))
+        var fields: JSONObject = [
+            "damper_seconds": .double(window),
+            "idle_seconds": .double(idle),
+            "fires_in_seconds": .double(max(0, window - idle)),
+            "memory_floor_bytes": .int(configStore.config.rssCeilingBytes),
+            "idle_rss_bytes": .int(SystemMetrics.residentBytes()),
+            "session_count": .int(sessions.count),
+            "sessions": .array(sessions.summaries().map(JSONValue.object)),
+            "would_drop": .array(sessions.sessionIDs().map(JSONValue.string)),
+            "ember_entries": .int(ember.count),
+            "ember_bytes": .int(ember.totalBytes),
+            "ember_retained": .bool(true),
+        ]
+        if applied { fields["applied"] = .bool(true) }
+        return Wire.success(fields)
+    }
+
+    private func emberCommand(_ request: WireRequest) -> JSONObject {
+        let action = request.arguments.first ?? "list"
+        switch action {
+        case "list":
+            let entries = ember.list()
+            return Wire.success([
+                "entries": .array(entries.map { .object($0.jsonObject) }),
+                "count": .int(entries.count),
+                "bytes": .int(ember.totalBytes),
+                "max_bytes": .int(ember.maxBytes),
+                "max_count": .int(ember.maxCount),
+            ])
+        case "drop":
+            if request.options["all"]?.boolValue ?? false {
+                let dropped = ember.dropAll()
+                return Wire.success(["dropped": .int(dropped), "all": .bool(true)])
+            }
+            guard let raw = request.arguments.dropFirst().first else {
+                return Wire.failure(.badArguments, message: "ember drop needs a URL or --all", hint: "bt ember drop https://example.com")
+            }
+            let key = Self.normalizeURL(raw)?.absoluteString ?? raw
+            guard ember.drop(url: key) else {
+                return Wire.failure(.notFound, message: "no ember entry for \(raw)")
+            }
+            return Wire.success(["dropped": .int(1), "url": .string(key), "all": .bool(false)])
+        default:
+            return Wire.failure(.badArguments, message: "unknown ember action '\(action)'", hint: "bt ember list|drop")
+        }
+    }
+
+    private func preheat(_ request: WireRequest) -> JSONObject {
+        guard let raw = request.arguments.first, let url = Self.normalizeURL(raw) else {
+            return Wire.failure(.badArguments, message: "preheat needs an http(s) URL", hint: "bt preheat https://example.com")
+        }
+        let enabled = configStore.config.preheat
+        NavigationPreheat.shared.expect(url, enabled: enabled)
+        return Wire.success([
+            "url": .string(url.absoluteString),
+            "host": .string(url.host ?? ""),
+            "enabled": .bool(enabled),
+            "warmed": .bool(enabled),
+        ])
+    }
+
     // MARK: - Helpers
+
+    private enum SessionLookup {
+        case found(TorchSession)
+        case failure(JSONObject)
+    }
+
+    private func requireSession(_ request: WireRequest, verb: String) -> SessionLookup {
+        guard let id = request.arguments.first ?? request.options["session"]?.stringValue else {
+            return .failure(Wire.failure(.badArguments, message: "\(verb) needs a session id", hint: "bt ps"))
+        }
+        guard let session = sessions.session(id: id) else {
+            return .failure(Wire.failure(.notFound, message: "no session \(id)", hint: "bt ps"))
+        }
+        return .found(session)
+    }
+
+    private func actionResponse(
+        sessionID: String,
+        block: String?,
+        result: TorchSession.PageActionResult
+    ) -> JSONObject {
+        var fields = result.jsonObject
+        fields["session"] = .string(sessionID)
+        if let block { fields["block"] = .string(block) }
+        fields["source"] = .string("network")
+        if let error = actionFailure(result.result, block: block) {
+            return Wire.failure(error, fields: fields)
+        }
+        return Wire.success(fields)
+    }
+
+    private func actionFailure(_ result: String, block: String?) -> WireError? {
+        switch result {
+        case "ok":
+            return nil
+        case "missing":
+            return WireError(.blockNotFound, "no block \(block ?? "?")", hint: "bt outline")
+        case "not-field":
+            return WireError(.badArguments, "block \(block ?? "?") is not a text field")
+        case "not-select":
+            return WireError(.badArguments, "block \(block ?? "?") is not a select")
+        case "missing-option":
+            return WireError(.badArguments, "the select has no such option")
+        case "not-file":
+            return WireError(.badArguments, "block \(block ?? "?") is not a file input")
+        case "panel-timeout":
+            return WireError(.pageFailure, "the file chooser did not open")
+        case "error":
+            return WireError(.pageFailure, "the page rejected the action")
+        default:
+            return WireError(.pageFailure, "action returned \(result)")
+        }
+    }
+
+    private func failureResponse(_ failure: PageFailure, timeoutSeconds: TimeInterval) -> JSONObject {
+        switch failure {
+        case .timeout:
+            return Wire.failure(
+                .timeout,
+                message: "page timed out after \(Int(timeoutSeconds))s",
+                hint: "retry with --timeout \(Int(timeoutSeconds) * 2)s or a lighter page"
+            )
+        case .transport(let message):
+            return Wire.failure(.pageFailure, message: message)
+        case .http(let status):
+            return Wire.failure(.pageFailure, message: "HTTP \(status)", hint: "the server answered with an error status")
+        }
+    }
 
     private func socketFacts() -> JSONObject {
         var info = stat()
