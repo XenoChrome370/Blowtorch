@@ -30,7 +30,7 @@ extension Daemon {
             "damper_seconds": .double(window),
             "idle_seconds": .double(idle),
             "fires_in_seconds": .double(max(0, window - idle)),
-            "memory_floor_bytes": .int(configStore.config.rssCeilingBytes),
+            "rss_ceiling_bytes": .int(configStore.config.rssCeilingBytes),
             "idle_rss_bytes": .int(SystemMetrics.residentBytes()),
             "session_count": .int(sessions.count),
             "sessions": .array(sessions.summaries().map(JSONValue.object)),

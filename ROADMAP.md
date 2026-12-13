@@ -214,10 +214,10 @@ phase decides whether Blowtorch is usable, so it gets built before anything clev
 
 - **Pilot light** — a resident-but-idle daemon holding one warm WebKit process pool, so
   the first command after an hour of silence still costs ~200 ms instead of ~1.5 s. The
-  pilot light is a *state*, not a process: memory drops to a floor, and the daemon drains
-  to zero after its damper window.
-- **Damper** — `bt damper` reports and sets the idle window, redraws the memory floor, and
-  shows what would be dropped if it fired now.
+  pilot light is a *state*, not a process, and the daemon drains to zero after its damper
+  window.
+- **Damper** — `bt damper` reports and sets the idle window, reports the configured RSS
+  ceiling, and shows what would be dropped if it fired now.
 - **Ember** — the warm page cache: serialized DOM + extracted text for recently read
   pages, keyed by URL and content hash. `bt read` on an ember hit skips the network
   entirely and says so in the response (`"source": "ember"`). `bt ember list`, `bt ember

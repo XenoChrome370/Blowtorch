@@ -111,7 +111,7 @@ interface; see `bt help` or the CLI contract in [ROADMAP.md](ROADMAP.md#cli-cont
 | `wait-for <id> <text>` | Poll until text appears |
 | `back` / `forward` / `reload` / `goto` | Move an existing session without a new ignite |
 | `look <id>` | Write a PNG to `~/.blowtorch/looks` and print the path |
-| `damper [--set 15m]` | Report or set the idle window and memory floor |
+| `damper [--set 15m]` | Report or set the idle window and RSS ceiling |
 | `ember list\|drop [--all]` | Inspect or clear the warm page cache |
 | `preheat <url>` | Warm DNS for the next navigation |
 | `spark <id> <expr>` / `eval` | Run one JavaScript expression, capped and logged to Ash; `--allow-net` |

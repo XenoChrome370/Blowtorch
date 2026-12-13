@@ -912,7 +912,7 @@ public enum CLI {
                 lines.append("damper set to \(formatSeconds(window))")
             }
             lines.append("damper \(formatSeconds(window))  idle \(formatSeconds(object["idle_seconds"]?.doubleValue ?? 0))  fires in \(formatSeconds(object["fires_in_seconds"]?.doubleValue ?? 0))")
-            lines.append("  memory floor \(formatBytes(object["memory_floor_bytes"]?.intValue ?? 0))  idle rss \(formatBytes(object["idle_rss_bytes"]?.intValue ?? 0))")
+            lines.append("  rss ceiling \(formatBytes(object["rss_ceiling_bytes"]?.intValue ?? 0))  idle rss \(formatBytes(object["idle_rss_bytes"]?.intValue ?? 0))")
             lines.append("  \(object["session_count"]?.intValue ?? 0) session(s) would drop; \(object["ember_entries"]?.intValue ?? 0) ember entries")
             return lines.joined(separator: "\n")
         }
