@@ -30,6 +30,10 @@ jobs:
       - name: Rust compiler tests
         run: cargo test --locked --manifest-path rust/Cargo.toml
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Python SDK checks
         run: |
           python3 -m pip install --disable-pip-version-check setuptools
@@ -95,8 +99,8 @@ jobs:
           TAG="v$VERSION"
           DMG="dist/Blowtorch-$VERSION.dmg"
           ZIP="dist/Blowtorch-$VERSION.zip"
-          awk '/^## 1\.1\.0 /{found=1} found{print}' CHANGELOG.md > dist/CHANGELOG-1.1.0.md
+          awk -v v="$VERSION" 'index($0, "## " v " ") == 1 {found=1} found{print}' CHANGELOG.md > "dist/CHANGELOG-$VERSION.md"
           gh release view "$TAG" >/dev/null 2>&1 && exit 0
           gh release create "$TAG" "$DMG" "$ZIP" dist/SHA256SUMS.txt \
             --title "Blowtorch $VERSION" \
-            --notes-file dist/CHANGELOG-1.1.0.md
+            --notes-file "dist/CHANGELOG-$VERSION.md"
