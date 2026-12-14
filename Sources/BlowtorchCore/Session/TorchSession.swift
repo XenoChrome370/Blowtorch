@@ -116,6 +116,62 @@ public struct SparkOutcome: Equatable, Sendable {
     }
 }
 
+/// Exactly-one race for a single `spark` call. Both tasks retain the race weakly;
+/// the race owns the tasks only while it is pending, then cancels and drops them.
+@MainActor
+final class SparkRace {
+    private let continuation: CheckedContinuation<SparkOutcome, Never>
+    private(set) var isFinished = false
+    private var evaluationTask: Task<Void, Never>?
+    private var timeoutTask: Task<Void, Never>?
+    var onFinish: (() -> Void)?
+
+    init(continuation: CheckedContinuation<SparkOutcome, Never>) {
+        self.continuation = continuation
+    }
+
+    func start(
+        timeout: TimeInterval,
+        evaluate: @escaping @MainActor () async -> SparkOutcome,
+        timeoutOutcome: @escaping @MainActor () -> SparkOutcome
+    ) {
+        timeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+            guard let self, !self.isFinished, !Task.isCancelled else { return }
+            self.finish(timeoutOutcome())
+        }
+        evaluationTask = Task { @MainActor [weak self] in
+            guard let self, !self.isFinished, !Task.isCancelled else { return }
+            let outcome = await evaluate()
+            guard !Task.isCancelled else { return }
+            self.finish(outcome)
+        }
+    }
+
+    func cancel() {
+        finish(SparkOutcome(
+            value: .null,
+            type: "cancelled",
+            durationMs: 0,
+            timedOut: false,
+            error: "spark cancelled"
+        ))
+    }
+
+    private func finish(_ outcome: SparkOutcome) {
+        guard !isFinished else { return }
+        isFinished = true
+        evaluationTask?.cancel()
+        evaluationTask = nil
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        let onFinish = onFinish
+        self.onFinish = nil
+        onFinish?()
+        continuation.resume(returning: outcome)
+    }
+}
+
 /// One off-screen page. The `WKWebView` lives in a borderless window that is
 /// never ordered on screen, so WebKit still gets the host it expects while
 /// nothing is composited to a display.
@@ -160,6 +216,7 @@ public final class TorchSession: NSObject {
     private var pendingStatus: Int?
     private var navigationStartedAt = Date()
     private var pendingUploadFiles: [URL]?
+    var sparkRaces: [SparkRace] = []
 
     public init(
         id: String,
@@ -421,44 +478,59 @@ public final class TorchSession: NSObject {
         let cap = min(max(timeout, 0.001), 300)
 
         return await withCheckedContinuation { continuation in
-            final class Once {
-                var finished = false
+            let race = SparkRace(continuation: continuation)
+            sparkRaces.append(race)
+            race.onFinish = { [weak self, weak race] in
+                guard let self, let race else { return }
+                self.sparkRaces.removeAll { $0 === race }
             }
-            let once = Once()
-
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let raw = try? await self.webView.evaluateJavaScript(script)
-                let elapsed = Int((Date().timeIntervalSince(started) * 1000).rounded())
-                guard !once.finished else { return }
-                once.finished = true
-                let text = raw as? String ?? "{}"
-                let parsed = (try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)))?.objectValue ?? [:]
-                let type = parsed["type"]?.stringValue ?? "unknown"
-                let value = parsed["value"] ?? .null
-                let error = parsed["error"]?.stringValue
-                let failed = type == "error"
-                continuation.resume(returning: SparkOutcome(
-                    value: value,
-                    type: type,
-                    durationMs: elapsed,
-                    timedOut: false,
-                    error: failed ? (error ?? "the expression threw") : error
-                ))
-            }
-
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: UInt64(cap * 1_000_000_000))
-                guard !once.finished else { return }
-                once.finished = true
-                continuation.resume(returning: SparkOutcome(
-                    value: .null,
-                    type: "timeout",
-                    durationMs: Int((cap * 1000).rounded()),
-                    timedOut: true,
-                    error: "spark exceeded \(Int(cap * 1000)) ms"
-                ))
-            }
+            race.start(
+                timeout: cap,
+                evaluate: { [weak self] in
+                    guard let self else {
+                        return SparkOutcome(
+                            value: .null,
+                            type: "cancelled",
+                            durationMs: 0,
+                            timedOut: false,
+                            error: "spark cancelled"
+                        )
+                    }
+                    guard !Task.isCancelled else {
+                        return SparkOutcome(
+                            value: .null,
+                            type: "cancelled",
+                            durationMs: 0,
+                            timedOut: false,
+                            error: "spark cancelled"
+                        )
+                    }
+                    let raw = try? await self.webView.evaluateJavaScript(script)
+                    let elapsed = Int((Date().timeIntervalSince(started) * 1000).rounded())
+                    let text = raw as? String ?? "{}"
+                    let parsed = (try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)))?.objectValue ?? [:]
+                    let type = parsed["type"]?.stringValue ?? "unknown"
+                    let value = parsed["value"] ?? .null
+                    let error = parsed["error"]?.stringValue
+                    let failed = type == "error"
+                    return SparkOutcome(
+                        value: value,
+                        type: type,
+                        durationMs: elapsed,
+                        timedOut: false,
+                        error: failed ? (error ?? "the expression threw") : error
+                    )
+                },
+                timeoutOutcome: {
+                    SparkOutcome(
+                        value: .null,
+                        type: "timeout",
+                        durationMs: Int((cap * 1000).rounded()),
+                        timedOut: true,
+                        error: "spark exceeded \(Int(cap * 1000)) ms"
+                    )
+                }
+            )
         }
     }
 
@@ -787,6 +859,9 @@ public final class TorchSession: NSObject {
     public func teardown() {
         timeoutTask?.cancel()
         timeoutTask = nil
+        let races = sparkRaces
+        sparkRaces.removeAll()
+        for race in races { race.cancel() }
         didFinishLoading = true
         pendingUploadFiles = nil
         if let continuation {

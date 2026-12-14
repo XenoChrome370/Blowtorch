@@ -557,27 +557,39 @@ and the client adds the command round-trip. Budgets come from
 [ROADMAP.md](ROADMAP.md#design-constraints).
 
 Final cold-start memory profile, 2026-12-14, arm64 macOS 27.2.1, Swift 6.4,
-WebKit 22625.2.8.11.9, release daemon, local mock HTML only. RSS is daemon process
-RSS; physical footprint is reported separately. Values are MiB (1 MiB = 1,048,576 bytes).
-Three independent cold trials used a fresh `BLOWTORCH_HOME` and the process exited
-before the next trial.
+WebKit 22625.2.8.11.9. The repeated local trials used fresh `BLOWTORCH_HOME`
+directories, the debug daemon build, and local mock HTML. RSS and physical
+footprint are separate process-wide macOS metrics; WebKit child RSS was unavailable.
+Values are MiB (1 MiB = 1,048,576 bytes).
 
-| Scenario | Daemon RSS (3-trial mean) | Physical footprint (3-trial mean) | WebKit child RSS |
+| Scenario | Trial 1 RSS / footprint | Trial 2 RSS / footprint | Trial 3 RSS / footprint |
 |---|---:|---:|---|
-| Fresh daemon | 57.67 MiB | 8.67 MiB | unavailable |
-| One session | 86.91 MiB | 20.50 MiB | unavailable |
-| 2 s after `snuff --all` | 88.21 MiB | 20.80 MiB | unavailable |
+| Fresh daemon, zero sessions | 57.94 / 8.55 MiB | 57.95 / 8.56 MiB | 57.98 / 8.61 MiB |
+| One session after navigation | 106.54 / 40.85 MiB | 86.28 / 20.41 MiB | 86.08 / 20.21 MiB |
+| Immediately after `snuff --all` | 107.62 / 41.08 MiB | 87.37 / 20.56 MiB | 87.20 / 20.33 MiB |
+| 2 s after teardown | 107.70 / 41.10 MiB | 87.42 / 20.59 MiB | 87.32 / 20.45 MiB |
+| 10 s after teardown | 107.35 / 40.78 MiB | 87.17 / 20.34 MiB | 87.04 / 20.18 MiB |
+| 60 s after teardown | 97.68 / 30.05 MiB | 87.20 / 19.52 MiB | 87.09 / 19.41 MiB |
 
-The three cold trials ranged from 57.64–57.69 MiB RSS and 8.64–8.69 MiB footprint
-fresh; 86.76–87.07 MiB RSS and 20.44–20.59 MiB footprint with one session; and
-87.95–88.47 MiB RSS and 20.64–20.91 MiB footprint two seconds after teardown.
-The extra elevation after teardown is process-wide measurement variation plus
-resident framework and cache state; it is not evidence of a Blowtorch session leak.
-The session dictionary and order remove the page, and `TorchSession.teardown()` cancels
-tasks, detaches the continuation, stops loading, clears navigation/UI delegates and
-user scripts/content rules, removes the view, and closes its off-screen window.
-No retained WKWebView, delegate, continuation, timer, or session reference was found
-in these paths.
+Trial 1 was an outlier with about 20 MiB more footprint than trials 2–3 both
+before and after navigation. It remained an elevated outlier at 2 and 10 seconds,
+then decreased by about 10 MiB RSS and 11 MiB footprint at 60 seconds. Trials 2–3
+changed little in RSS and footprint from 2 through 60 seconds after teardown.
+These process-wide decreases are observable reclamation or cache/workload changes,
+not proof of a session-attributed allocation being reclaimed.
+
+Repeated local lifecycle profiling showed no continuing session accumulation:
+fresh daemon 58.06 MiB RSS / 8.86 MiB footprint; after 1 cycle 87.81 / 21.38 MiB;
+5 cycles 88.05 / 21.28 MiB; 10 cycles 88.22 / 21.36 MiB; 20 cycles 88.34 / 21.44 MiB.
+All post-cycle measurements had zero live sessions. This pattern plateaus after the
+first WebKit initialization rather than increasing with every cycle.
+
+The session dictionary and order remove the page, and `TorchSession.teardown()`
+cancels tasks, detaches the continuation, stops loading, clears navigation/UI
+delegates and user scripts/content rules, removes the view, and closes the
+off-screen window. No retained `WKWebView`, delegate, continuation, timer, or
+session reference was found in these paths. No application-owned accumulation or
+supported framework resource force-release bug was confirmed.
 
 The fresh-daemon target of 20 MB RSS remains unmet. A paired debug-build startup
 experiment measured 59.44–59.66 MiB RSS /
