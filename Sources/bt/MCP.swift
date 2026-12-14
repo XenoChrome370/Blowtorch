@@ -7,8 +7,15 @@ enum MCP {
     typealias Sender = (WireRequest) throws -> JSONObject
 
     static func run(paths: BlowtorchPaths) -> Int32 {
-        let client = DaemonClient(paths: paths, timeout: 60)
         let send: Sender = { request in
+            let timeout: TimeInterval
+            switch request.verb {
+            case "collect": timeout = 900
+            case "monitor", "watch": timeout = 320
+            case "ignite", "goto", "back", "forward", "reload", "act": timeout = 120
+            default: timeout = 60
+            }
+            let client = DaemonClient(paths: paths, timeout: timeout)
             do {
                 return try client.send(request)
             } catch let error as WireError {
@@ -112,6 +119,102 @@ enum MCP {
                 "cursor": stringSchema("Pagination cursor from a prior find."),
             ],
             required: ["session", "text"]
+        ),
+        tool(
+            name: "locate",
+            description: "Resolve a semantic target by role and accessible name to a block id. Exact matches win; ambiguity returns candidates.",
+            properties: [
+                "session": stringSchema("Session id."),
+                "role": stringSchema("Role such as button, link, textbox, select, checkbox."),
+                "name": stringSchema("Accessible name; exact by default."),
+                "text": stringSchema("Visible text to match."),
+                "href": stringSchema("Link destination substring."),
+                "fuzzy": booleanSchema("Allow explicit fuzzy matching."),
+                "max": integerSchema("Maximum candidates."),
+                "nth": integerSchema("Explicit zero-based candidate selection."),
+                "memory": booleanSchema("Consult local site memory after live validation."),
+            ],
+            required: ["session"]
+        ),
+        tool(
+            name: "act",
+            description: "Act on a semantic target (click, fill, select, press, upload) without discovering a block id first.",
+            properties: [
+                "session": stringSchema("Session id."),
+                "role": stringSchema("Role such as button, link, textbox, select, checkbox."),
+                "name": stringSchema("Accessible name; exact by default."),
+                "text": stringSchema("Visible text to match."),
+                "href": stringSchema("Link destination substring."),
+                "action": stringSchema("click (default), fill, select, press, or upload."),
+                "value": stringSchema("Text for fill or option for select."),
+                "key": stringSchema("Key for action press."),
+                "files": arraySchema("string", "Local file paths for action upload."),
+                "fuzzy": booleanSchema("Allow explicit fuzzy matching."),
+                "nth": integerSchema("Explicit zero-based candidate selection."),
+                "approval_id": stringSchema("An id a person approved; agents cannot create or approve one."),
+                "requires_approval": booleanSchema("Ask for human approval before acting."),
+                "reason": stringSchema("Why the action needs approval."),
+                "memory": booleanSchema("Consult local site memory after live validation."),
+                "learn": booleanSchema("Remember the successful target when site memory is enabled."),
+            ],
+            required: ["session"]
+        ),
+        tool(
+            name: "forms",
+            description: "Return form boundaries, fields, validation state, submit controls, and missing required values.",
+            properties: [
+                "session": stringSchema("Session id."),
+                "form": stringSchema("Only this form key, id, or name."),
+            ],
+            required: ["session"]
+        ),
+        tool(
+            name: "monitor",
+            description: "Wait for one bounded page condition and return meaningful changes. Polls locally; no background service.",
+            properties: [
+                "session": stringSchema("Session id."),
+                "until_text": stringSchema("Stop when this text appears."),
+                "until_gone": stringSchema("Stop when this text disappears."),
+                "until_changed": stringSchema("Stop when this block id's text or state changes."),
+                "until_url": stringSchema("Stop when the URL equals this value."),
+                "until_title": stringSchema("Stop when the title contains this text."),
+                "until_any_change": booleanSchema("Stop on any beam content change."),
+                "timeout_ms": integerSchema("Overall timeout; defaults to 30000."),
+                "poll_ms": integerSchema("Local DOM poll interval; defaults to 500."),
+                "max_polls": integerSchema("Hard cap on observations."),
+            ],
+            required: ["session"]
+        ),
+        tool(
+            name: "collect",
+            description: "Research explicit URLs with controlled concurrency, provenance, and deduplication. URL discovery is the caller's job.",
+            properties: [
+                "urls": arraySchema("string", "Explicit http(s) URLs to visit."),
+                "concurrency": integerSchema("Parallel pages, 1-8, capped by max_concurrency."),
+                "max_blocks": integerSchema("Blocks retained per page."),
+                "max_chars": integerSchema("Text retained per page."),
+                "keep": booleanSchema("Leave each session running."),
+                "nozzle": stringSchema("Identity used for every page."),
+                "ignore_robots": booleanSchema("Skip robots.txt for pages you own."),
+            ],
+            required: ["urls"]
+        ),
+        tool(
+            name: "diagnose",
+            description: "Explain a page with URL, HTTP status, DOM readiness, console errors, and Performance Resource Timing.",
+            properties: ["session": stringSchema("Session id.")],
+            required: ["session"]
+        ),
+        tool(
+            name: "memory",
+            description: "Inspect or learn optional local site memory. Agents cannot delete every domain.",
+            properties: [
+                "action": stringSchema("list, show, learn, forget, or stats."),
+                "session": stringSchema("Session id for learn."),
+                "host": stringSchema("Host for show or forget."),
+                "key": stringSchema("One remembered entry to forget."),
+            ],
+            required: ["action"]
         ),
         tool(
             name: "click",
@@ -246,6 +349,14 @@ enum MCP {
         schema(type: "boolean", description: description)
     }
 
+    private static func arraySchema(_ item: String, _ description: String) -> JSONValue {
+        .object([
+            "type": .string("array"),
+            "description": .string(description),
+            "items": .object(["type": .string(item)]),
+        ])
+    }
+
     private static func schema(type: String, description: String) -> JSONValue {
         .object(["type": .string(type), "description": .string(description)])
     }
@@ -307,6 +418,113 @@ enum MCP {
                 return badArguments(id: id, error)
             }
             request = WireRequest(verb: "find", arguments: [session, text], options: options)
+        case "locate":
+            guard let session = arguments["session"]?.stringValue else {
+                return badArguments(id: id, "locate needs a session")
+            }
+            if let error = copyOptions(
+                arguments,
+                to: &options,
+                integers: ["max"],
+                nonNegative: ["nth"],
+                strings: ["role", "name", "text", "href"],
+                booleans: ["fuzzy", "memory"]
+            ) {
+                return badArguments(id: id, error)
+            }
+            request = WireRequest(verb: "locate", arguments: [session], options: options)
+        case "act":
+            guard let session = arguments["session"]?.stringValue else {
+                return badArguments(id: id, "act needs a session")
+            }
+            if let error = copyOptions(
+                arguments,
+                to: &options,
+                integers: ["max"],
+                nonNegative: ["nth"],
+                strings: ["role", "name", "text", "href", "action", "value", "key", "approval_id", "reason"],
+                booleans: ["fuzzy", "memory", "learn", "requires_approval"]
+            ) {
+                return badArguments(id: id, error)
+            }
+            if let value = arguments["requires_approval"]?.boolValue {
+                options["require_approval"] = .bool(value)
+                options.removeValue(forKey: "requires_approval")
+            }
+            if let reason = arguments["reason"]?.stringValue { options["approval_reason"] = .string(reason) }
+            options.removeValue(forKey: "reason")
+            if let files = arguments["files"] {
+                guard let list = files.arrayValue, list.allSatisfy({ $0.stringValue != nil }) else {
+                    return badArguments(id: id, "'files' must be an array of strings")
+                }
+                options["files"] = .array(list.compactMap(\.stringValue).map(JSONValue.string))
+            }
+            request = WireRequest(verb: "act", arguments: [session], options: options)
+        case "forms":
+            guard let session = arguments["session"]?.stringValue else {
+                return badArguments(id: id, "forms needs a session")
+            }
+            if let error = copyOptions(arguments, to: &options, strings: ["form"]) {
+                return badArguments(id: id, error)
+            }
+            request = WireRequest(verb: "forms", arguments: [session], options: options)
+        case "monitor":
+            guard let session = arguments["session"]?.stringValue else {
+                return badArguments(id: id, "monitor needs a session")
+            }
+            if let error = copyOptions(
+                arguments,
+                to: &options,
+                integers: ["timeout_ms", "poll_ms", "max_polls"],
+                strings: ["until_text", "until_gone", "until_changed", "until_url", "until_title"],
+                booleans: ["until_any_change"]
+            ) {
+                return badArguments(id: id, error)
+            }
+            request = WireRequest(verb: "monitor", arguments: [session], options: options)
+        case "collect":
+            guard let list = arguments["urls"]?.arrayValue, !list.isEmpty,
+                  list.allSatisfy({ $0.stringValue != nil })
+            else {
+                return badArguments(id: id, "collect needs a non-empty 'urls' array")
+            }
+            if let error = copyOptions(
+                arguments,
+                to: &options,
+                integers: ["concurrency", "max_blocks", "max_chars"],
+                strings: ["nozzle"],
+                booleans: ["keep", "ignore_robots"]
+            ) {
+                return badArguments(id: id, error)
+            }
+            request = WireRequest(
+                verb: "collect",
+                arguments: list.compactMap(\.stringValue),
+                options: options
+            )
+        case "diagnose":
+            guard let session = arguments["session"]?.stringValue else {
+                return badArguments(id: id, "diagnose needs a session")
+            }
+            request = WireRequest(verb: "diagnose", arguments: [session])
+        case "memory":
+            guard let action = arguments["action"]?.stringValue else {
+                return badArguments(id: id, "memory needs an action")
+            }
+            if let error = copyOptions(arguments, to: &options, strings: ["host", "key"]) {
+                return badArguments(id: id, error)
+            }
+            var verbs = [action]
+            if action == "learn", let session = arguments["session"]?.stringValue {
+                verbs.append(session)
+            } else if let host = arguments["host"]?.stringValue {
+                verbs.append(host)
+            } else if action == "show" || action == "forget" {
+                return badArguments(id: id, "memory \(action) needs a host")
+            }
+            if let key = options["key"] { options["key"] = key }
+            options["all"] = .bool(false)
+            request = WireRequest(verb: "memory", arguments: verbs, options: options)
         case "click":
             guard let session = arguments["session"]?.stringValue,
                   let block = arguments["block"]?.stringValue
@@ -424,6 +642,7 @@ enum MCP {
         _ arguments: JSONObject,
         to options: inout JSONObject,
         integers: [String] = [],
+        nonNegative: [String] = [],
         strings: [String] = [],
         booleans: [String] = []
     ) -> String? {
@@ -431,6 +650,13 @@ enum MCP {
             guard let value = arguments[key] else { continue }
             guard let integer = value.intValue, integer > 0 else {
                 return "'\(key)' must be a positive integer"
+            }
+            options[key] = .int(integer)
+        }
+        for key in nonNegative {
+            guard let value = arguments[key] else { continue }
+            guard let integer = value.intValue, integer >= 0 else {
+                return "'\(key)' must be a non-negative integer"
             }
             options[key] = .int(integer)
         }

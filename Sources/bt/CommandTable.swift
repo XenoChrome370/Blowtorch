@@ -132,32 +132,166 @@ public enum CommandTable {
         CommandSpec(
             name: "click",
             summary: "Click an element addressed by block id",
-            usage: "bt click <id> <bN>",
+            usage: "bt click <id> <bN> [--approval id] [--require-approval] [--reason text]",
+            flags: [
+                CommandFlag("--approval", value: "id", "consume a human-approved action by id"),
+                CommandFlag("--require-approval", "request approval before clicking"),
+                CommandFlag("--reason", value: "text", "why this action needs approval"),
+            ],
             example: "bt click 4f2a b12"
+        ),
+        CommandSpec(
+            name: "locate",
+            summary: "Resolve a semantic target (role + accessible name) to a block id",
+            usage: "bt locate <id> --role button [--name \"Sign in\"] [--text t] [--href part] [--fuzzy] [--max N] [--nth N] [--memory]",
+            flags: [
+                CommandFlag("--role", value: "role", "accessibility or native role, e.g. button, link, textbox"),
+                CommandFlag("--name", value: "text", "accessible name (exact by default)"),
+                CommandFlag("--text", value: "text", "visible text to match"),
+                CommandFlag("--href", value: "part", "link destination substring"),
+                CommandFlag("--fuzzy", "allow explicit fuzzy matching; results are labelled"),
+                CommandFlag("--max", value: "N", "candidates to return (default 20)"),
+                CommandFlag("--nth", value: "N", "explicitly choose a zero-based candidate"),
+                CommandFlag("--memory", "consult local site memory when no live match exists"),
+            ],
+            example: "bt locate 4f2a --role button --name \"Sign in\""
+        ),
+        CommandSpec(
+            name: "act",
+            summary: "Act on a semantic target without discovering a block id first",
+            usage: "bt act <id> --role button --name \"Sign in\" --action click [--value v] [--key k] [--file p] [--fuzzy] [--nth N] [--memory] [--learn]",
+            flags: [
+                CommandFlag("--role", value: "role", "accessibility or native role"),
+                CommandFlag("--name", value: "text", "accessible name (exact by default)"),
+                CommandFlag("--text", value: "text", "visible text to match"),
+                CommandFlag("--href", value: "part", "link destination substring"),
+                CommandFlag("--action", value: "verb", "click (default), fill, select, press, or upload"),
+                CommandFlag("--value", value: "text", "text for fill or option for select"),
+                CommandFlag("--key", value: "key", "key for act --action press"),
+                CommandFlag("--file", value: "path", "file for act --action upload (repeatable)"),
+                CommandFlag("--fuzzy", "allow explicit fuzzy matching"),
+                CommandFlag("--max", value: "N", "candidates considered before deciding ambiguity"),
+                CommandFlag("--nth", value: "N", "explicitly choose a zero-based candidate"),
+                CommandFlag("--memory", "consult local site memory after live validation"),
+                CommandFlag("--learn", "remember the successful target when site memory is enabled"),
+                CommandFlag("--approval", value: "id", "consume a human-approved action by id"),
+                CommandFlag("--require-approval", "pause and create an approval before acting"),
+                CommandFlag("--reason", value: "text", "why this action needs approval"),
+            ],
+            example: "bt act 4f2a --role button --name \"Sign in\" --action click"
+        ),
+        CommandSpec(
+            name: "forms",
+            summary: "Show form boundaries, fields, validation, and missing required values",
+            usage: "bt forms <id> [--form <key|id|name>]",
+            flags: [CommandFlag("--form", value: "key", "only this form")],
+            example: "bt forms 4f2a"
+        ),
+        CommandSpec(
+            name: "monitor",
+            summary: "Wait for one bounded page condition; poll locally and return meaningful changes",
+            usage: "bt monitor <id> (--until-text t | --until-gone t | --until-changed bN | --until-url u | --until-title t | --until-any-change) [--poll 500ms] [--max-polls N] [--timeout 30s]",
+            flags: [
+                CommandFlag("--until-text", value: "text", "stop when the text appears"),
+                CommandFlag("--until-gone", value: "text", "stop when the text disappears"),
+                CommandFlag("--until-changed", value: "bN", "stop when this block's text or state changes"),
+                CommandFlag("--until-url", value: "url", "stop when the document URL equals this value"),
+                CommandFlag("--until-title", value: "text", "stop when the title contains this text"),
+                CommandFlag("--until-any-change", "stop on any beam content change"),
+                CommandFlag("--poll", value: "500ms", "local DOM poll interval (100ms minimum)"),
+                CommandFlag("--max-polls", value: "N", "hard cap on observations"),
+            ],
+            example: "bt monitor 4f2a --until-text \"Order confirmed\" --timeout 60s"
+        ),
+        CommandSpec(
+            name: "collect",
+            summary: "Research explicit URLs with controlled concurrency, provenance, and dedupe",
+            usage: "bt collect <url>... [--from <file>] [--concurrency N] [--max-blocks N] [--max-chars N] [--keep] [--nozzle name] [--ignore-robots]",
+            flags: [
+                CommandFlag("--from", value: "file", "read one URL per line from a file"),
+                CommandFlag("--concurrency", value: "N", "parallel pages (1-8, capped by max_concurrency)"),
+                CommandFlag("--max-blocks", value: "N", "blocks retained per page (default 500)"),
+                CommandFlag("--max-chars", value: "N", "text retained per page (default 200000)"),
+                CommandFlag("--keep", "leave each session running instead of snuffing it"),
+                CommandFlag("--nozzle", value: "name", "identity used for every page"),
+                CommandFlag("--ignore-robots", "skip robots.txt for pages you own"),
+            ],
+            example: "bt collect https://a.example https://b.example --concurrency 2"
+        ),
+        CommandSpec(
+            name: "diagnose",
+            summary: "Explain a page with URL, status, DOM readiness, console, and resource timing",
+            usage: "bt diagnose <id>",
+            example: "bt diagnose 4f2a"
+        ),
+        CommandSpec(
+            name: "approvals",
+            summary: "List, inspect, approve, reject, or drop human approval requests",
+            usage: "bt approvals list [--all] [--status pending] | show <id> | approve <id> [--note t] | reject <id> [--note t] | drop <id> --yes",
+            flags: [
+                CommandFlag("--all", "include expired records"),
+                CommandFlag("--status", value: "state", "pending, approved, rejected, or consumed"),
+                CommandFlag("--note", value: "text", "note recorded with the decision"),
+                CommandFlag("--yes", "confirm dropping a record"),
+            ],
+            example: "bt approvals approve 5f3c9a2e7b1d4c60"
+        ),
+        CommandSpec(
+            name: "memory",
+            summary: "Inspect, learn, or delete optional local site memory",
+            usage: "bt memory list | show <host> | learn <id> | forget <host> [--key k] | forget --all [--yes] | stats",
+            flags: [
+                CommandFlag("--domain", value: "host", "host for show or forget"),
+                CommandFlag("--key", value: "key", "forget one remembered entry"),
+                CommandFlag("--all", "forget every domain"),
+                CommandFlag("--yes", "confirm forgetting every domain"),
+                CommandFlag("--dry", "preview a forget"),
+            ],
+            example: "bt memory list"
         ),
         CommandSpec(
             name: "fill",
             summary: "Type into a text field addressed by block id (use bt find to locate one)",
-            usage: "bt fill <id> <bN> <text...>",
+            usage: "bt fill <id> <bN> <text...> [--approval id] [--require-approval]",
+            flags: [
+                CommandFlag("--approval", value: "id", "consume a human-approved action by id"),
+                CommandFlag("--require-approval", "request approval before filling"),
+                CommandFlag("--reason", value: "text", "why this action needs approval"),
+            ],
             example: "bt fill 4f2a b3 jane@example.com"
         ),
         CommandSpec(
             name: "press",
             summary: "Press a key, optionally on a block",
-            usage: "bt press <id> <key> [--on bN]",
-            flags: [CommandFlag("--on", value: "bN", "focus this block before pressing")],
+            usage: "bt press <id> <key> [--on bN] [--approval id]",
+            flags: [
+                CommandFlag("--on", value: "bN", "focus this block before pressing"),
+                CommandFlag("--approval", value: "id", "consume a human-approved action by id"),
+                CommandFlag("--require-approval", "request approval before pressing"),
+                CommandFlag("--reason", value: "text", "why this action needs approval"),
+            ],
             example: "bt press 4f2a Enter"
         ),
         CommandSpec(
             name: "select",
             summary: "Choose an option in a select addressed by block id",
-            usage: "bt select <id> <bN> <option>",
+            usage: "bt select <id> <bN> <option> [--approval id]",
+            flags: [
+                CommandFlag("--approval", value: "id", "consume a human-approved action by id"),
+                CommandFlag("--require-approval", "request approval before selecting"),
+                CommandFlag("--reason", value: "text", "why this action needs approval"),
+            ],
             example: "bt select 4f2a b6 Blue"
         ),
         CommandSpec(
             name: "upload",
             summary: "Attach local files to a file input addressed by block id",
-            usage: "bt upload <id> <bN> <path>...",
+            usage: "bt upload <id> <bN> <path>... [--approval id] [--require-approval]",
+            flags: [
+                CommandFlag("--approval", value: "id", "consume a human-approved action by id"),
+                CommandFlag("--require-approval", "request approval before uploading"),
+                CommandFlag("--reason", value: "text", "why this action needs approval"),
+            ],
             example: "bt upload 4f2a b7 ./resume.pdf"
         ),
         CommandSpec(
@@ -362,10 +496,20 @@ public enum CommandTable {
         ),
         CommandSpec(
             name: "watch",
-            summary: "Watch a session's beam in the terminal (read-only)",
-            usage: "bt watch <id> [--interval 2s]",
-            flags: [CommandFlag("--interval", value: "2s", "poll interval")],
-            example: "bt watch 4f2a"
+            summary: "Open a read-only terminal view, or with --until-* wait for one condition",
+            usage: "bt watch <id> [--interval 2s] [--until-text t | --until-gone t | --until-changed bN | --until-url u | --until-title t | --until-any-change] [--poll 500ms]",
+            flags: [
+                CommandFlag("--interval", value: "2s", "viewer refresh interval"),
+                CommandFlag("--until-text", value: "text", "wait until text appears"),
+                CommandFlag("--until-gone", value: "text", "wait until text disappears"),
+                CommandFlag("--until-changed", value: "bN", "wait until this block changes"),
+                CommandFlag("--until-url", value: "url", "wait until the URL equals this value"),
+                CommandFlag("--until-title", value: "text", "wait until the title contains this text"),
+                CommandFlag("--until-any-change", "wait for any beam change"),
+                CommandFlag("--poll", value: "500ms", "condition poll interval"),
+                CommandFlag("--max-polls", value: "N", "hard cap on condition polls"),
+            ],
+            example: "bt watch 4f2a --until-text \"Order confirmed\""
         ),
         CommandSpec(
             name: "run",

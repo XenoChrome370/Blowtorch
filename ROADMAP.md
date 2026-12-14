@@ -373,6 +373,48 @@ outage.
 
 ---
 
+### Phase 9 — Agent intelligence (v1.1)
+
+> **Status: complete.** Semantic locators (`locate`, `act`) resolve role and
+> accessible name against the same beam as stable block ids, refuse ambiguous
+> targets, and re-resolve after navigation. `forms` summarizes boundaries,
+> validation, submit controls, and missing required values without exposing field
+> values. `monitor` polls the live DOM under a bounded timeout and returns only
+> changes; `collect` researches explicit URLs with controlled concurrency,
+> provenance, dedupe, and partial-failure reporting. `diagnose` uses public
+> WebKit/DOM interfaces and states its limits. Human approvals bind to the exact
+> session, action, target, and TTL and are single-use. Optional local site memory
+> is bounded, domain-separated, and validated against the live page before use.
+> The `.btl` runner gained variables, captures, assertions, conditionals,
+> includes, retries, explicit failure modes, named sessions, and line-numbered
+> diagnostics. All additions are additive; v1.0 fields and exit codes are
+> unchanged.
+
+- **Semantic model.** `read` blocks carry best-effort accessibility and form
+  metadata. Native HTML state and ARIA attributes are used; the full WebKit
+  accessibility tree is not a public web-content API, so absent means unknown.
+- **Semantic locators.** Exact normalized matching wins; fuzzy matching is
+  explicit; ambiguity returns candidates; `--nth` is intentional selection.
+- **Forms.** Field names, labels, types, required/disabled state, validity,
+  missing required values, submit controls, and dialog/modal state. Values are
+  never included, and fills into secret fields are redacted from Ash.
+- **Monitoring.** Local DOM polling, 100 ms floor, hard timeout and poll caps, no
+  background service. Conditions: text, gone, changed block, URL, title, any.
+- **Research.** Explicit URLs only, 1–8 concurrent pages capped by
+  `max_concurrency`, per-page provenance, cross-page dedupe, bounded blocks/text,
+  fixed-order results, and session cleanup unless `--keep`.
+- **Diagnostics.** URL/title/status, navigation state, DOM readiness, console
+  ring buffer, Performance Resource Timing, extraction state, and explicit
+  limitations (no request/response bodies, no complete failure list).
+- **Approvals.** Explicit policy or per-call request; TTL; single use; scope
+  mismatch refused; decisions and consumption recorded in Ash; there is no MCP
+  tool to approve or reject a request (an agent can request one via `act` and
+  present an approved id).
+- **Memory.** Off by default, local only, bounded, expiring, per-host; stores
+  non-secret roles/names/paths; always re-validates against the live page.
+- **Automation.** Deterministic `.btl` additions; includes are depth- and
+  cycle-checked; no expressions or arbitrary code execution.
+
 ## CLI contract
 
 Every verb supports `--json`. Exit codes are part of the interface.
@@ -409,6 +451,10 @@ bt <verb> [arguments] [flags]
 | 6 | daemon unavailable |
 | 7 | interrupted by signal (SIGINT / SIGTERM) |
 | 8 | internal error (daemon bug; the response carries a `trace` id) |
+
+v1.1 adds error codes without adding exit codes: `ambiguous_target` is exit 1,
+`assertion_failed` is exit 2, and `approval_required` / `approval_invalid` are
+exit 5. `memory_not_found` is exit 3.
 
 Success and failure are both NDJSON objects; errors never print a bare stack trace:
 
@@ -462,6 +508,7 @@ They are the part of Dormouse a machine has no use for. The last GUI build stays
 | 0.7 | Temper | resource ceilings, quench / thaw, refractory queue, gauge |
 | 0.8 | Torchlight | phase timings, terminal viewer, `.btl` batch scripts |
 | 1.0 | Blowtorch | signed cask, `bt mcp`, SDKs, frozen contract |
+| 1.1 | Intelligence | semantic locators, forms, bounded monitoring, multi-URL research, diagnostics, approvals, optional site memory |
 
 Each milestone is done when: the verbs work, `bt gauge` shows the constraint table above
 still holds, an Ash replay of the milestone's own test script passes twice in a row, and
@@ -474,8 +521,9 @@ the daemon survives a kill -9 without losing a quenchable session.
 1. **Tabs vs. sessions.** A UI browser has tabs; Blowtorch has sessions with a stable id.
    Does an agent ever need ordered tabs, or is that a human concept we should not port?
 2. **Beam extraction.** WebKit's accessibility tree is faithful but slow on heavy pages.
-   Readability heuristics are fast but lie. Ship both and let `--extractor` pick, or pick
-   one and make it excellent?
+   Readability heuristics are fast but lie. v1.1 keeps one deterministic walk and adds
+   best-effort accessibility/form metadata rather than a second extractor; revisit only
+   if a real workflow needs a different trade-off.
 3. **`bt mcp` transport.** stdio is simple and portable; a local HTTP MCP endpoint is what
    more clients expect. Stdio first, HTTP only if a real client demands it.
 4. **Quench portability.** Snapshotting a WebKit session across macOS versions is fragile.

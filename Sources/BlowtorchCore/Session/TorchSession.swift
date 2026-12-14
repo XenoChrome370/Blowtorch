@@ -138,6 +138,10 @@ public final class TorchSession: NSObject {
     public private(set) var lastRequestHeaders: [String: String] = [:]
     public private(set) var lastResponseHeaders: [String: String] = [:]
     public private(set) var lastActionBlock: String?
+    /// Block ids the most recent extraction marked sensitive. Only the set is
+    /// retained, not a second copy of the page model.
+    public private(set) var sensitiveBlocks: Set<String> = []
+    public private(set) var lastBeamHash: String?
     public private(set) var lastNetworkTiming: NetworkTiming?
     /// Where the current document came from: "network", "mock", or "ember".
     public private(set) var lastDocumentSource: String = "network"
@@ -166,7 +170,8 @@ public final class TorchSession: NSObject {
         nozzle: NozzleIdentity? = nil,
         nozzleName: String = "default",
         blue: Bool = false,
-        ceilings: TemperCeilings = TemperCeilings()
+        ceilings: TemperCeilings = TemperCeilings(),
+        diagnosticsHook: Bool = true
     ) {
         self.id = id
         self.privateBrowsing = privateBrowsing
@@ -181,7 +186,8 @@ public final class TorchSession: NSObject {
         let configuration = PageConfiguration.makeConfiguration(
             privateBrowsing: privateBrowsing,
             nozzle: nozzle,
-            blue: blue || (nozzle?.blue ?? false)
+            blue: blue || (nozzle?.blue ?? false),
+            diagnosticsHook: diagnosticsHook
         )
         if blockAds {
             contentRules.apply(to: configuration.userContentController)
@@ -247,14 +253,33 @@ public final class TorchSession: NSObject {
         public var url: String
         public var title: String
         public var navigated: Bool
+        /// True when the action wrote to a field the page exposes as secret.
+        /// Callers must not echo the written text.
+        public var sensitive: Bool
+
+        public init(
+            result: String,
+            url: String,
+            title: String,
+            navigated: Bool,
+            sensitive: Bool = false
+        ) {
+            self.result = result
+            self.url = url
+            self.title = title
+            self.navigated = navigated
+            self.sensitive = sensitive
+        }
 
         public var jsonObject: JSONObject {
-            [
+            var object: JSONObject = [
                 "result": .string(result),
                 "url": .string(url),
                 "title": .string(title),
                 "navigated": .bool(navigated),
             ]
+            if sensitive { object["sensitive"] = .bool(true) }
+            return object
         }
     }
 
@@ -290,11 +315,20 @@ public final class TorchSession: NSObject {
     /// Walk the DOM, assign stable block ids, and stamp them so later actions
     /// can address `bN` directly.
     public func extractBeam() async -> BeamDocument {
-        guard let (nodes, html) = await BeamExtractor.walk(webView) else { return .empty }
-        let document = BeamDocument.assemble(nodes, html: html)
+        guard let (nodes, forms, html) = await BeamExtractor.walk(webView) else { return .empty }
+        let document = BeamDocument.assemble(nodes, forms: forms, html: html)
         let map = Dictionary(uniqueKeysWithValues: document.blocks.map { ($0.key, $0.id) })
         _ = try? await webView.evaluateJavaScript(PageScript.stamp(map))
+        sensitiveBlocks = Set(document.blocks.filter { $0.sensitive == true }.map(\.id))
+        lastBeamHash = document.contentHash
         return document
+    }
+
+    /// Whether the last extraction marked this block as carrying a secret. Fails
+    /// closed: an unknown block is not treated as sensitive, but a `fill` on a
+    /// password field re-extracts when no metadata is available.
+    public func isSensitiveBlock(_ block: String) -> Bool {
+        sensitiveBlocks.contains(block)
     }
 
     public func click(_ block: String) async -> PageActionResult {
@@ -432,6 +466,20 @@ public final class TorchSession: NSObject {
         )
         return value as? String ?? ""
     }
+
+    /// Bounded page diagnostics from public WebKit/DOM interfaces. Returns nil
+    /// when the page cannot be evaluated at all.
+    public func diagnostics() async -> JSONObject? {
+        guard let raw = try? await webView.evaluateJavaScript(PageScript.diagnostics()) as? String,
+              let data = raw.data(using: .utf8),
+              let value = try? JSONDecoder().decode(JSONValue.self, from: data)
+        else { return nil }
+        return value.objectValue
+    }
+
+    public var isLoading: Bool { webView.isLoading }
+    public var canGoBack: Bool { webView.canGoBack }
+    public var canGoForward: Bool { webView.canGoForward }
 
     // MARK: - Flicker, Quench, Flue, Timing
 
@@ -689,11 +737,13 @@ public final class TorchSession: NSObject {
 
     private func actionResult(_ result: String, before: URL?) -> PageActionResult {
         let after = webView.url
+        let sensitive = result == "ok-sensitive"
         return PageActionResult(
-            result: result,
+            result: sensitive ? "ok" : result,
             url: after?.absoluteString ?? "",
             title: webView.title ?? title,
-            navigated: before != after
+            navigated: before != after,
+            sensitive: sensitive
         )
     }
 

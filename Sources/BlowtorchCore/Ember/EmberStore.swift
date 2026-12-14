@@ -15,6 +15,8 @@ public struct EmberEntry: Codable, Equatable, Sendable {
     public var bytes: Int
     /// The nozzle that produced this entry; nil for URL-only reads.
     public var nozzle: String?
+    /// Form boundaries captured with the blocks.
+    public var forms: [RawForm]
 
     public init(
         url: String,
@@ -24,7 +26,8 @@ public struct EmberEntry: Codable, Equatable, Sendable {
         html: String,
         blocks: [BeamBlock],
         bytes: Int = 0,
-        nozzle: String? = nil
+        nozzle: String? = nil,
+        forms: [RawForm] = []
     ) {
         self.url = url
         self.title = title
@@ -34,10 +37,11 @@ public struct EmberEntry: Codable, Equatable, Sendable {
         self.blocks = blocks
         self.bytes = bytes
         self.nozzle = nozzle
+        self.forms = forms
     }
 
     private enum CodingKeys: String, CodingKey {
-        case url, title, contentHash, storedAt, html, blocks, bytes, nozzle
+        case url, title, contentHash, storedAt, html, blocks, bytes, nozzle, forms
     }
 
     public init(from decoder: Decoder) throws {
@@ -50,10 +54,11 @@ public struct EmberEntry: Codable, Equatable, Sendable {
         blocks = try container.decode([BeamBlock].self, forKey: .blocks)
         bytes = try container.decodeIfPresent(Int.self, forKey: .bytes) ?? 0
         nozzle = try container.decodeIfPresent(String.self, forKey: .nozzle)
+        forms = try container.decodeIfPresent([RawForm].self, forKey: .forms) ?? []
     }
 
     public var document: BeamDocument {
-        BeamDocument(blocks: blocks, contentHash: contentHash, html: html)
+        BeamDocument(blocks: blocks, contentHash: contentHash, html: html, forms: forms)
     }
 
     public var summary: EmberSummary {
@@ -156,7 +161,8 @@ public final class EmberStore {
             contentHash: document.contentHash,
             html: document.html,
             blocks: document.blocks,
-            nozzle: nozzle
+            nozzle: nozzle,
+            forms: document.forms
         )
         if let data = try? encoder.encode(entry) {
             entry.bytes = data.count

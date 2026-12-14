@@ -83,6 +83,13 @@ public enum Flicker {
                 block.href ?? "",
                 block.value ?? "",
                 block.options.joined(separator: "\u{1F}"),
+                block.required.map { "r\($0)" } ?? "",
+                block.disabled.map { "d\($0)" } ?? "",
+                block.checked.map { "c\($0)" } ?? "",
+                block.selected.map { "s\($0)" } ?? "",
+                block.expanded.map { "e\($0)" } ?? "",
+                block.pressed.map { "p\($0)" } ?? "",
+                block.validity ?? "",
             ].joined(separator: "\u{1E}")
         }
 

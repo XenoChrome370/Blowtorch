@@ -34,14 +34,20 @@ public enum ErrorCode: String, Sendable, CaseIterable {
     case robotsDisallowed = "robots_disallowed"
     case queueFull = "queue_full"
     case quenchInvalid = "quench_invalid"
+    case ambiguousTarget = "ambiguous_target"
+    case assertionFailed = "assertion_failed"
+    case approvalRequired = "approval_required"
+    case approvalInvalid = "approval_invalid"
+    case memoryNotFound = "memory_not_found"
 
     public var exitCode: ExitCode {
         switch self {
-        case .badArguments, .archiveInvalid, .quenchInvalid: return .usage
-        case .pageFailure, .timeout, .scriptError: return .pageFailure
-        case .notFound, .blockNotFound, .nozzleNotFound: return .notFound
+        case .badArguments, .archiveInvalid, .quenchInvalid, .ambiguousTarget: return .usage
+        case .pageFailure, .timeout, .scriptError, .assertionFailed: return .pageFailure
+        case .notFound, .blockNotFound, .nozzleNotFound, .memoryNotFound: return .notFound
         case .temperCeiling: return .temperCeiling
-        case .policyRefused, .daemonBusy, .downloadDenied, .robotsDisallowed, .queueFull:
+        case .policyRefused, .daemonBusy, .downloadDenied, .robotsDisallowed, .queueFull,
+             .approvalRequired, .approvalInvalid:
             return .policyRefused
         case .daemonUnavailable: return .daemonUnavailable
         case .interrupted: return .interrupted
@@ -161,5 +167,6 @@ public struct WireRequest: Equatable, Sendable {
 
 public enum BlowtorchVersion {
     /// The CLI contract (NDJSON schema, exit codes, verb set) is frozen at 1.0.
-    public static let current = "1.0.0"
+    /// Additive verbs and fields ship in minor releases.
+    public static let current = "1.1.0"
 }

@@ -31,6 +31,8 @@ public final class Daemon {
     let nozzles: NozzleStore
     let ash: AshLog
     let quench: QuenchStore
+    let approvals: ApprovalStore
+    let memory: SiteMemoryStore
     let requestQueue: RequestQueue
     let hostLimiter: HostRateLimiter
     let robots = RobotsCache.shared
@@ -53,6 +55,16 @@ public final class Daemon {
         self.nozzles = NozzleStore(paths: paths)
         self.ash = AshLog(url: paths.ashLog)
         self.quench = QuenchStore(directory: paths.quenchedDirectory)
+        self.approvals = ApprovalStore(
+            directory: paths.approvalsDirectory,
+            ttlSeconds: config.config.approvalTTLSeconds
+        )
+        self.memory = SiteMemoryStore(
+            directory: paths.memoryDirectory,
+            maxEntriesPerDomain: config.config.memoryMaxEntries,
+            maxBytes: config.config.memoryMaxBytes,
+            ttlSeconds: config.config.memoryTTLSeconds
+        )
         self.requestQueue = RequestQueue(limit: config.config.maxConcurrency)
         self.hostLimiter = HostRateLimiter(intervalMs: config.config.hostRateMs)
     }
@@ -196,6 +208,7 @@ public final class Daemon {
         "read", "outline", "find", "click", "fill", "select", "press",
         "upload", "wait-for", "back", "forward", "reload", "goto", "look",
         "spark", "solder", "flicker", "flame", "cookies", "storage",
+        "locate", "act", "forms", "monitor", "collect", "diagnose", "memory",
     ]
 
     private func applyTemper(
@@ -250,6 +263,10 @@ public final class Daemon {
         configStore.reloadIfChanged()
         ember.maxBytes = configStore.config.emberMaxBytes
         ember.maxCount = configStore.config.emberMaxCount
+        approvals.ttlSeconds = configStore.config.approvalTTLSeconds
+        memory.maxEntriesPerDomain = configStore.config.memoryMaxEntries
+        memory.maxBytes = configStore.config.memoryMaxBytes
+        memory.ttlSeconds = configStore.config.memoryTTLSeconds
 
         guard let request = WireRequest(object: object) else {
             return Wire.failure(.badArguments, message: "request is missing a verb")
@@ -335,6 +352,22 @@ public final class Daemon {
             return await fetchCommand(request)
         case "flame":
             return await flame(request)
+        case "locate":
+            return await locate(request)
+        case "act":
+            return await act(request)
+        case "forms":
+            return await forms(request)
+        case "monitor":
+            return await monitor(request)
+        case "collect":
+            return await collect(request)
+        case "diagnose":
+            return await diagnose(request)
+        case "approvals", "approval":
+            return approvalCommand(request)
+        case "memory":
+            return await memoryCommand(request)
         default:
             return Wire.failure(
                 .badArguments,

@@ -17,6 +17,26 @@ public struct RawNode: Codable, Equatable, Sendable {
     public var href: String?
     public var value: String?
     public var options: [String]?
+    // Accessibility and form metadata, best effort from native DOM/ARIA state.
+    public var description: String?
+    public var label: String?
+    public var placeholder: String?
+    public var inputType: String?
+    public var required: Bool?
+    public var disabled: Bool?
+    public var checked: Bool?
+    public var selected: Bool?
+    public var expanded: Bool?
+    public var pressed: Bool?
+    public var readOnly: Bool?
+    public var sensitive: Bool?
+    public var formKey: String?
+    public var submit: Bool?
+    public var validity: String?
+    public var validationMessage: String?
+    public var filled: Bool?
+    public var missing: Bool?
+    public var modal: Bool?
 
     public init(
         key: String,
@@ -26,7 +46,26 @@ public struct RawNode: Codable, Equatable, Sendable {
         level: Int? = nil,
         href: String? = nil,
         value: String? = nil,
-        options: [String]? = nil
+        options: [String]? = nil,
+        description: String? = nil,
+        label: String? = nil,
+        placeholder: String? = nil,
+        inputType: String? = nil,
+        required: Bool? = nil,
+        disabled: Bool? = nil,
+        checked: Bool? = nil,
+        selected: Bool? = nil,
+        expanded: Bool? = nil,
+        pressed: Bool? = nil,
+        readOnly: Bool? = nil,
+        sensitive: Bool? = nil,
+        formKey: String? = nil,
+        submit: Bool? = nil,
+        validity: String? = nil,
+        validationMessage: String? = nil,
+        filled: Bool? = nil,
+        missing: Bool? = nil,
+        modal: Bool? = nil
     ) {
         self.key = key
         self.role = role
@@ -36,6 +75,50 @@ public struct RawNode: Codable, Equatable, Sendable {
         self.href = href
         self.value = value
         self.options = options
+        self.description = description
+        self.label = label
+        self.placeholder = placeholder
+        self.inputType = inputType
+        self.required = required
+        self.disabled = disabled
+        self.checked = checked
+        self.selected = selected
+        self.expanded = expanded
+        self.pressed = pressed
+        self.readOnly = readOnly
+        self.sensitive = sensitive
+        self.formKey = formKey
+        self.submit = submit
+        self.validity = validity
+        self.validationMessage = validationMessage
+        self.filled = filled
+        self.missing = missing
+        self.modal = modal
+    }
+}
+
+/// A form boundary the extractor saw. Fields and submit controls stay ordinary
+/// beam blocks; grouping is by `formKey` so every form row is still addressable
+/// by its stable block id.
+public struct RawForm: Codable, Equatable, Sendable {
+    public var key: String
+    public var id: String?
+    public var name: String?
+    public var action: String?
+    public var method: String?
+
+    public init(
+        key: String,
+        id: String? = nil,
+        name: String? = nil,
+        action: String? = nil,
+        method: String? = nil
+    ) {
+        self.key = key
+        self.id = id
+        self.name = name
+        self.action = action
+        self.method = method
     }
 }
 
@@ -49,6 +132,27 @@ public struct BeamBlock: Codable, Equatable, Sendable {
     public var href: String?
     public var value: String?
     public var options: [String]
+    // Best-effort semantic metadata. Absent means "unknown" for accessibility
+    // state, not "false"; only booleans the DOM actually exposes are set.
+    public var description: String?
+    public var label: String?
+    public var placeholder: String?
+    public var inputType: String?
+    public var required: Bool?
+    public var disabled: Bool?
+    public var checked: Bool?
+    public var selected: Bool?
+    public var expanded: Bool?
+    public var pressed: Bool?
+    public var readOnly: Bool?
+    public var sensitive: Bool?
+    public var formKey: String?
+    public var submit: Bool?
+    public var validity: String?
+    public var validationMessage: String?
+    public var filled: Bool?
+    public var missing: Bool?
+    public var modal: Bool?
 
     public init(
         id: String,
@@ -59,7 +163,26 @@ public struct BeamBlock: Codable, Equatable, Sendable {
         level: Int? = nil,
         href: String? = nil,
         value: String? = nil,
-        options: [String] = []
+        options: [String] = [],
+        description: String? = nil,
+        label: String? = nil,
+        placeholder: String? = nil,
+        inputType: String? = nil,
+        required: Bool? = nil,
+        disabled: Bool? = nil,
+        checked: Bool? = nil,
+        selected: Bool? = nil,
+        expanded: Bool? = nil,
+        pressed: Bool? = nil,
+        readOnly: Bool? = nil,
+        sensitive: Bool? = nil,
+        formKey: String? = nil,
+        submit: Bool? = nil,
+        validity: String? = nil,
+        validationMessage: String? = nil,
+        filled: Bool? = nil,
+        missing: Bool? = nil,
+        modal: Bool? = nil
     ) {
         self.id = id
         self.key = key
@@ -70,6 +193,25 @@ public struct BeamBlock: Codable, Equatable, Sendable {
         self.href = href
         self.value = value
         self.options = options
+        self.description = description
+        self.label = label
+        self.placeholder = placeholder
+        self.inputType = inputType
+        self.required = required
+        self.disabled = disabled
+        self.checked = checked
+        self.selected = selected
+        self.expanded = expanded
+        self.pressed = pressed
+        self.readOnly = readOnly
+        self.sensitive = sensitive
+        self.formKey = formKey
+        self.submit = submit
+        self.validity = validity
+        self.validationMessage = validationMessage
+        self.filled = filled
+        self.missing = missing
+        self.modal = modal
     }
 
     public var outlineRole: String {
@@ -78,7 +220,7 @@ public struct BeamBlock: Codable, Equatable, Sendable {
     }
 
     public var jsonObject: JSONObject {
-        [
+        var object: JSONObject = [
             "id": .string(id),
             "role": .string(role),
             "text": .string(text),
@@ -88,15 +230,52 @@ public struct BeamBlock: Codable, Equatable, Sendable {
             "value": value.map(JSONValue.string) ?? .null,
             "options": .array(options.map(JSONValue.string)),
         ]
+        // Only emit semantic keys that carry state, so ordinary paragraphs keep
+        // their existing wire shape and size.
+        if let description, !description.isEmpty { object["description"] = .string(description) }
+        if let label, !label.isEmpty, label != name { object["label"] = .string(label) }
+        if let placeholder, !placeholder.isEmpty { object["placeholder"] = .string(placeholder) }
+        if let inputType, !inputType.isEmpty { object["input_type"] = .string(inputType) }
+        if let required { object["required"] = .bool(required) }
+        if let disabled { object["disabled"] = .bool(disabled) }
+        if let checked { object["checked"] = .bool(checked) }
+        if let selected { object["selected"] = .bool(selected) }
+        if let expanded { object["expanded"] = .bool(expanded) }
+        if let pressed { object["pressed"] = .bool(pressed) }
+        if let readOnly { object["readonly"] = .bool(readOnly) }
+        if let sensitive { object["sensitive"] = .bool(sensitive) }
+        if let formKey { object["form"] = .string(formKey) }
+        if let submit, submit { object["submit"] = .bool(true) }
+        if let validity, validity != "valid" { object["validity"] = .string(validity) }
+        if let validationMessage, !validationMessage.isEmpty { object["validation_message"] = .string(validationMessage) }
+        if let filled, filled { object["filled"] = .bool(true) }
+        if let missing, missing { object["missing"] = .bool(true) }
+        if let modal, modal { object["modal"] = .bool(true) }
+        return object
+    }
+
+    /// State suffix for the one-line outline. Empty when the control has no
+    /// exposed state.
+    public var stateLabel: String {
+        var states: [String] = []
+        if required == true { states.append("required") }
+        if checked == true { states.append("checked") }
+        if selected == true { states.append("selected") }
+        if expanded == true { states.append("expanded") }
+        if pressed == true { states.append("pressed") }
+        if disabled == true { states.append("disabled") }
+        if validity == "invalid" { states.append("invalid") }
+        return states.isEmpty ? "" : " [\(states.joined(separator: ","))]"
     }
 
     public var outlineLine: String {
         var columns = [id, outlineRole]
-        let label = name.isEmpty ? text : name
+        let base = name.isEmpty ? text : name
+        let label = base + stateLabel
         if !label.isEmpty { columns.append(label) }
         if let href, !href.isEmpty {
             columns.append(href)
-        } else if let value, !value.isEmpty, value != label {
+        } else if let value, !value.isEmpty, value != base {
             columns.append(value)
         }
         return columns
@@ -148,16 +327,45 @@ public struct BeamDocument: Codable, Equatable, Sendable {
     public var blocks: [BeamBlock]
     public var contentHash: String
     public var html: String
+    /// Form boundaries seen by the same DOM walk. Old ember entries decode with
+    /// an empty list.
+    public var forms: [RawForm]
 
-    public init(blocks: [BeamBlock], contentHash: String, html: String = "") {
+    public init(
+        blocks: [BeamBlock],
+        contentHash: String,
+        html: String = "",
+        forms: [RawForm] = []
+    ) {
         self.blocks = blocks
         self.contentHash = contentHash
         self.html = html
+        self.forms = forms
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case blocks, contentHash, html, forms
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        blocks = try container.decode([BeamBlock].self, forKey: .blocks)
+        contentHash = try container.decode(String.self, forKey: .contentHash)
+        html = try container.decodeIfPresent(String.self, forKey: .html) ?? ""
+        forms = try container.decodeIfPresent([RawForm].self, forKey: .forms) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(blocks, forKey: .blocks)
+        try container.encode(contentHash, forKey: .contentHash)
+        try container.encode(html, forKey: .html)
+        try container.encode(forms, forKey: .forms)
     }
 
     public static let empty = BeamDocument(blocks: [], contentHash: ContentHash.hex(""), html: "")
 
-    public static func assemble(_ nodes: [RawNode], html: String = "") -> BeamDocument {
+    public static func assemble(_ nodes: [RawNode], forms: [RawForm] = [], html: String = "") -> BeamDocument {
         let blocks = nodes.enumerated().map { index, node in
             BeamBlock(
                 id: "b\(index + 1)",
@@ -168,18 +376,56 @@ public struct BeamDocument: Codable, Equatable, Sendable {
                 level: node.level,
                 href: node.href,
                 value: node.value,
-                options: node.options ?? []
+                options: node.options ?? [],
+                description: node.description,
+                label: node.label,
+                placeholder: node.placeholder,
+                inputType: node.inputType,
+                required: node.required,
+                disabled: node.disabled,
+                checked: node.checked,
+                selected: node.selected,
+                expanded: node.expanded,
+                pressed: node.pressed,
+                readOnly: node.readOnly,
+                sensitive: node.sensitive,
+                formKey: node.formKey,
+                submit: node.submit,
+                validity: node.validity,
+                validationMessage: node.validationMessage,
+                filled: node.filled,
+                missing: node.missing,
+                modal: node.modal
             )
         }
         return BeamDocument(
             blocks: blocks,
             contentHash: ContentHash.hex(blocks.map(\.text).joined(separator: "\n")),
-            html: html
+            html: html,
+            forms: forms
         )
     }
 
     public func block(_ id: String) -> BeamBlock? {
         blocks.first { $0.id == id }
+    }
+
+    /// A content hash that includes interactive state, for monitors that need
+    /// to notice a checkbox or validity change. The stored `contentHash` keeps
+    /// its v1.0 meaning (block text only) for Ember/Flicker compatibility.
+    public var semanticHash: String {
+        ContentHash.hex(blocks.map { block in
+            [
+                block.role, block.text, block.name, block.href ?? "", block.value ?? "",
+                block.required.map { "r\($0)" } ?? "",
+                block.disabled.map { "d\($0)" } ?? "",
+                block.checked.map { "c\($0)" } ?? "",
+                block.selected.map { "s\($0)" } ?? "",
+                block.expanded.map { "e\($0)" } ?? "",
+                block.pressed.map { "p\($0)" } ?? "",
+                block.validity ?? "",
+            ].joined(separator: "\u{1f}")
+        }.joined(separator: "\u{1e}"))
     }
 
     public func window(cursor: String?, maxBlocks: Int) throws -> BeamWindow {

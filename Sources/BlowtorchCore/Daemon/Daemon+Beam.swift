@@ -69,7 +69,8 @@ extension Daemon {
             timeout: 30,
             nozzle: resolved.identity,
             nozzleName: resolved.name,
-            blue: resolved.blue
+            blue: resolved.blue,
+            diagnosticsHook: configStore.config.diagnosticsHook
         )
         if let failure = outcome.failure {
             return failureResponse(failure, timeoutSeconds: 30)
@@ -95,7 +96,8 @@ extension Daemon {
         return BeamDocument(
             blocks: document.blocks.filter { matches($0, grep) },
             contentHash: document.contentHash,
-            html: document.html
+            html: document.html,
+            forms: document.forms
         )
     }
 

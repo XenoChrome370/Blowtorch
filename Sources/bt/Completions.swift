@@ -44,6 +44,13 @@ public enum Completions {
                 headers) COMPREPLY=( $(compgen -W "--reveal" -- "$cur") ) ;;
                 export-nozzle) COMPREPLY=( $(compgen -W "--to" -- "$cur") ) ;;
                 import-nozzle) COMPREPLY=( $(compgen -W "--as" -- "$cur") ) ;;
+                locate) COMPREPLY=( $(compgen -W "--role --name --text --href --fuzzy --max --nth --memory" -- "$cur") ) ;;
+                act) COMPREPLY=( $(compgen -W "--role --name --text --href --action --value --key --file --fuzzy --max --nth --memory --learn --approval --require-approval --reason" -- "$cur") ) ;;
+                forms) COMPREPLY=( $(compgen -W "--form" -- "$cur") ) ;;
+                monitor|watch) COMPREPLY=( $(compgen -W "--until-text --until-gone --until-changed --until-url --until-title --until-any-change --poll --max-polls --interval" -- "$cur") ) ;;
+                collect) COMPREPLY=( $(compgen -W "--from --concurrency --max-blocks --max-chars --keep --nozzle --ignore-robots" -- "$cur") ) ;;
+                approvals) COMPREPLY=( $(compgen -W "list show approve reject drop --all --status --note --yes" -- "$cur") ) ;;
+                memory) COMPREPLY=( $(compgen -W "list show learn forget stats --domain --key --all --yes --dry" -- "$cur") ) ;;
             esac
             COMPREPLY+=( $(compgen -W "--json --format --quiet --no-color --timeout --yes --dry" -- "$cur") )
         }
@@ -77,6 +84,13 @@ public enum Completions {
                 headers) _values 'flag' --reveal ;;
                 export-nozzle) _values 'flag' --to ;;
                 import-nozzle) _values 'flag' --as ;;
+                locate) _values 'flag' --role --name --text --href --fuzzy --max --nth --memory ;;
+                act) _values 'flag' --role --name --text --href --action --value --key --file --fuzzy --max --nth --memory --learn --approval --require-approval --reason ;;
+                forms) _values 'flag' --form ;;
+                monitor|watch) _values 'flag' --until-text --until-gone --until-changed --until-url --until-title --until-any-change --poll --max-polls --interval ;;
+                collect) _values 'flag' --from --concurrency --max-blocks --max-chars --keep --nozzle --ignore-robots ;;
+                approvals) _values 'action' list show approve reject drop --all --status --note --yes ;;
+                memory) _values 'action' list show learn forget stats --domain --key --all --yes --dry ;;
             esac
             _values 'global flag' --json --format --quiet --no-color --timeout --yes --dry
         }
@@ -98,10 +112,10 @@ public enum Completions {
         lines.append(
             "complete -c bt -n '__fish_seen_subcommand_from completions' -a '\(shells.joined(separator: " "))'"
         )
-        for flag in ["--json", "--quiet", "--no-color", "--yes", "--dry", "--follow", "--blue", "--allow-net", "--reveal", "--secure", "--profile", "--cookies", "--storage", "--cache", "--ember"] {
+        for flag in ["--json", "--quiet", "--no-color", "--yes", "--dry", "--follow", "--blue", "--allow-net", "--reveal", "--secure", "--profile", "--cookies", "--storage", "--cache", "--ember", "--fuzzy", "--memory", "--learn", "--require-approval", "--until-any-change", "--keep", "--ignore-robots", "--all"] {
             lines.append("complete -c bt -l \(String(flag.dropFirst(2)))")
         }
-        for flag in ["--format", "--timeout", "--lines", "--nozzle", "--to", "--as", "--area", "--domain", "--path", "--user-agent", "--proxy", "--header"] {
+        for flag in ["--format", "--timeout", "--lines", "--nozzle", "--to", "--as", "--area", "--domain", "--path", "--user-agent", "--proxy", "--header", "--role", "--name", "--text", "--href", "--action", "--value", "--key", "--file", "--max", "--nth", "--form", "--until-text", "--until-gone", "--until-changed", "--until-url", "--until-title", "--poll", "--max-polls", "--interval", "--from", "--concurrency", "--max-blocks", "--max-chars", "--status", "--note"] {
             lines.append("complete -c bt -l \(String(flag.dropFirst(2))) -r")
         }
         return lines.joined(separator: "\n")

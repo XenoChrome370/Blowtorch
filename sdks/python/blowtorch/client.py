@@ -22,6 +22,17 @@ __all__ = [
     "snuff",
     "gauge",
     "ash_stats",
+    "locate",
+    "act",
+    "forms",
+    "monitor",
+    "collect",
+    "diagnose",
+    "memory_list",
+    "memory_learn",
+    "memory_forget",
+    "approvals_list",
+    "approvals_decide",
 ]
 
 
@@ -113,3 +124,184 @@ def gauge(**options: Any) -> dict[str, Any]:
 
 def ash_stats(**options: Any) -> dict[str, Any]:
     return run("ash", ["stats"], **options)
+
+
+def locate(
+    session: str,
+    *,
+    role: Optional[str] = None,
+    name: Optional[str] = None,
+    text: Optional[str] = None,
+    href: Optional[str] = None,
+    fuzzy: bool = False,
+    nth: Optional[int] = None,
+    memory: bool = False,
+    **options: Any,
+) -> dict[str, Any]:
+    flags = _semantic_flags(role, name, text, href, fuzzy, nth, memory)
+    return run("locate", [session], flags=flags, **options)
+
+
+def act(
+    session: str,
+    *,
+    role: Optional[str] = None,
+    name: Optional[str] = None,
+    text: Optional[str] = None,
+    href: Optional[str] = None,
+    action: str = "click",
+    value: Optional[str] = None,
+    key: Optional[str] = None,
+    files: Optional[Sequence[str]] = None,
+    fuzzy: bool = False,
+    nth: Optional[int] = None,
+    memory: bool = False,
+    learn: bool = False,
+    approval_id: Optional[str] = None,
+    requires_approval: bool = False,
+    reason: Optional[str] = None,
+    **options: Any,
+) -> dict[str, Any]:
+    flags = _semantic_flags(role, name, text, href, fuzzy, nth, memory)
+    flags += ["--action", action]
+    if value is not None:
+        flags += ["--value", value]
+    if key is not None:
+        flags += ["--key", key]
+    for path in files or []:
+        flags += ["--file", path]
+    if learn:
+        flags.append("--learn")
+    if approval_id:
+        flags += ["--approval", approval_id]
+    if requires_approval:
+        flags.append("--require-approval")
+    if reason:
+        flags += ["--reason", reason]
+    return run("act", [session], flags=flags, **options)
+
+
+def forms(session: str, *, form: Optional[str] = None, **options: Any) -> dict[str, Any]:
+    flags = ["--form", form] if form else []
+    return run("forms", [session], flags=flags, **options)
+
+
+def monitor(
+    session: str,
+    *,
+    until_text: Optional[str] = None,
+    until_gone: Optional[str] = None,
+    until_changed: Optional[str] = None,
+    until_url: Optional[str] = None,
+    until_title: Optional[str] = None,
+    any_change: bool = False,
+    poll_ms: Optional[int] = None,
+    max_polls: Optional[int] = None,
+    timeout_ms: Optional[int] = None,
+    **options: Any,
+) -> dict[str, Any]:
+    flags: list[str] = []
+    for flag, value in (
+        ("--until-text", until_text),
+        ("--until-gone", until_gone),
+        ("--until-changed", until_changed),
+        ("--until-url", until_url),
+        ("--until-title", until_title),
+    ):
+        if value is not None:
+            flags += [flag, value]
+    if any_change:
+        flags.append("--until-any-change")
+    if poll_ms is not None:
+        flags += ["--poll", f"{poll_ms}ms"]
+    if max_polls is not None:
+        flags += ["--max-polls", str(max_polls)]
+    if timeout_ms is not None:
+        flags += ["--timeout", f"{timeout_ms}ms"]
+    return run("monitor", [session], flags=flags, **options)
+
+
+def collect(
+    urls: Sequence[str],
+    *,
+    concurrency: Optional[int] = None,
+    max_blocks: Optional[int] = None,
+    max_chars: Optional[int] = None,
+    keep: bool = False,
+    nozzle: Optional[str] = None,
+    ignore_robots: bool = False,
+    **options: Any,
+) -> dict[str, Any]:
+    flags: list[str] = []
+    if concurrency is not None:
+        flags += ["--concurrency", str(concurrency)]
+    if max_blocks is not None:
+        flags += ["--max-blocks", str(max_blocks)]
+    if max_chars is not None:
+        flags += ["--max-chars", str(max_chars)]
+    if keep:
+        flags.append("--keep")
+    if nozzle:
+        flags += ["--nozzle", nozzle]
+    if ignore_robots:
+        flags.append("--ignore-robots")
+    return run("collect", list(urls), flags=flags, **options)
+
+
+def diagnose(session: str, **options: Any) -> dict[str, Any]:
+    return run("diagnose", [session], **options)
+
+
+def memory_list(**options: Any) -> dict[str, Any]:
+    return run("memory", ["list"], **options)
+
+
+def memory_learn(session: str, **options: Any) -> dict[str, Any]:
+    return run("memory", ["learn", session], **options)
+
+
+def memory_forget(host: str, *, key: Optional[str] = None, **options: Any) -> dict[str, Any]:
+    flags = ["--key", key] if key else []
+    return run("memory", ["forget", host], flags=flags, **options)
+
+
+def approvals_list(**options: Any) -> dict[str, Any]:
+    return run("approvals", ["list"], **options)
+
+
+def approvals_decide(
+    approval_id: str,
+    *,
+    approve: bool = True,
+    note: Optional[str] = None,
+    **options: Any,
+) -> dict[str, Any]:
+    flags = ["--note", note] if note else []
+    return run("approvals", ["approve" if approve else "reject", approval_id], flags=flags, **options)
+
+
+def _semantic_flags(
+    role: Optional[str],
+    name: Optional[str],
+    text: Optional[str],
+    href: Optional[str],
+    fuzzy: bool,
+    nth: Optional[int],
+    memory: bool,
+) -> list[str]:
+    flags: list[str] = []
+    if role:
+        flags += ["--role", role]
+    if name:
+        flags += ["--name", name]
+    if text:
+        flags += ["--text", text]
+    if href:
+        flags += ["--href", href]
+    if fuzzy:
+        flags.append("--fuzzy")
+    if nth is not None:
+        flags += ["--nth", str(nth)]
+    if memory:
+        flags.append("--memory")
+    return flags

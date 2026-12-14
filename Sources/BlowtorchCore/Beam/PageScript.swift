@@ -83,6 +83,15 @@ enum PageScript {
         (() => {
           const el = document.querySelector('[data-bt-block=' + \(quote(id)) + ']');
           if (!el) return 'missing';
+          const sensitive = (() => {
+            try {
+              const type = (el.type || '').toLowerCase();
+              const autocomplete = (el.getAttribute('autocomplete') || '').toLowerCase();
+              const hint = ((el.getAttribute('name') || '') + ' ' + (el.getAttribute('id') || '')).toLowerCase();
+              return type === 'password' || autocomplete.includes('password')
+                || /(pass(word|wd|code)?|secret|token|otp|cvv|cvc|card|ssn)/.test(hint);
+            } catch (e) { return false; }
+          })();
           el.focus();
           if (el.isContentEditable) {
             el.textContent = \(quote(text));
@@ -93,7 +102,7 @@ enum PageScript {
           }
           el.dispatchEvent(new Event('input', { bubbles: true }));
           el.dispatchEvent(new Event('change', { bubbles: true }));
-          return 'ok';
+          return sensitive ? 'ok-sensitive' : 'ok';
         })()
         """
     }
@@ -325,5 +334,142 @@ enum PageScript {
           return 'ok';
         })()
         """
+    }
+
+    // MARK: - Diagnostics
+
+    /// Installed at document start when `diagnostics_hook` is enabled. It only
+    /// records a capped ring buffer of console errors/warnings and uncaught
+    /// exceptions. No timers, network calls, or page content are collected.
+    static let diagnosticsHook = ##"""
+    (() => {
+      if (window.__btDiag) return;
+      const limit = 40;
+      const cap = (value) => {
+        try {
+          const text = String(value);
+          return text.length > 500 ? text.slice(0, 500) + '…' : text;
+        } catch (e) { return '<unprintable>'; }
+      };
+      const state = { errors: [], warnings: [], limit: limit };
+      window.__btDiag = state;
+      const push = (list, entry) => {
+        list.push(entry);
+        if (list.length > limit) list.shift();
+      };
+      const originalError = console.error ? console.error.bind(console) : null;
+      const originalWarn = console.warn ? console.warn.bind(console) : null;
+      if (originalError) {
+        console.error = function () {
+          const message = Array.prototype.map.call(arguments, cap).join(' ');
+          push(state.errors, { kind: 'console', message: message, at: Date.now() });
+          return originalError.apply(console, arguments);
+        };
+      }
+      if (originalWarn) {
+        console.warn = function () {
+          const message = Array.prototype.map.call(arguments, cap).join(' ');
+          push(state.warnings, { kind: 'console', message: message, at: Date.now() });
+          return originalWarn.apply(console, arguments);
+        };
+      }
+      window.addEventListener('error', (event) => {
+        push(state.errors, {
+          kind: 'error',
+          message: cap(event && event.message ? event.message : 'script error'),
+          source: event && event.filename ? cap(event.filename) : null,
+          line: event && event.lineno ? event.lineno : null,
+          at: Date.now()
+        });
+      }, true);
+      window.addEventListener('unhandledrejection', (event) => {
+        const reason = event && event.reason;
+        push(state.errors, {
+          kind: 'rejection',
+          message: cap(reason && reason.message ? reason.message : reason),
+          at: Date.now()
+        });
+      }, true);
+    })();
+    """##
+
+    /// One bounded snapshot for `bt diagnose`. Resource entries are Performance
+    /// Timing data only: WebKit's public API does not expose request/response
+    /// bodies or a complete network failure list.
+    static func diagnostics() -> String {
+        ##"""
+        (() => {
+          const round = (value) => Math.round(Number(value) || 0);
+          const cap = (value, max) => {
+            try { const text = String(value); return text.length > max ? text.slice(0, max) : text; }
+            catch (e) { return ''; }
+          };
+          const cleanURL = (value) => {
+            try {
+              const url = new URL(value);
+              url.search = '';
+              url.hash = '';
+              return cap(url.href, 500);
+            } catch (e) { return cap(value, 500); }
+          };
+          let resources = [];
+          try {
+            resources = performance.getEntriesByType('resource').slice(0, 200).map((entry) => {
+              const item = {
+                name: cleanURL(entry.name),
+                initiator: entry.initiatorType || null,
+                start_ms: round(entry.startTime),
+                duration_ms: round(entry.duration),
+                transfer_bytes: Number.isFinite(entry.transferSize) ? entry.transferSize : null,
+                encoded_bytes: Number.isFinite(entry.encodedBodySize) ? entry.encodedBodySize : null,
+                decoded_bytes: Number.isFinite(entry.decodedBodySize) ? entry.decodedBodySize : null
+              };
+              if (entry.responseStatus) item.status = entry.responseStatus;
+              if (entry.renderBlockingStatus) item.render_blocking = entry.renderBlockingStatus;
+              return item;
+            });
+          } catch (e) { resources = []; }
+
+          let navigation = null;
+          try {
+            const nav = performance.getEntriesByType('navigation')[0];
+            if (nav) {
+              navigation = {
+                start_ms: round(nav.startTime),
+                response_start_ms: round(nav.responseStart),
+                response_end_ms: round(nav.responseEnd),
+                dom_content_loaded_ms: round(nav.domContentLoadedEventEnd),
+                load_ms: round(nav.loadEventEnd),
+                duration_ms: round(nav.duration),
+                transfer_bytes: Number.isFinite(nav.transferSize) ? nav.transferSize : null
+              };
+            }
+          } catch (e) { navigation = null; }
+
+          const diag = window.__btDiag || null;
+          const errors = diag ? diag.errors.slice() : [];
+          const warnings = diag ? diag.warnings.slice() : [];
+          let title = '';
+          try { title = document.title || ''; } catch (e) { title = ''; }
+          let stamped = 0;
+          try { stamped = document.querySelectorAll('[data-bt-block]').length; } catch (e) { stamped = 0; }
+          let bodyText = '';
+          try { bodyText = (document.body && (document.body.innerText || '')) || ''; } catch (e) { bodyText = ''; }
+          return JSON.stringify({
+            url: location.href,
+            title: title,
+            ready_state: document.readyState,
+            content_type: document.contentType || null,
+            charset: document.characterSet || null,
+            visibility: document.visibilityState || null,
+            body_text_length: bodyText.length,
+            stamped_blocks: stamped,
+            instrumented: diag !== null,
+            console: { errors: errors, warnings: warnings },
+            navigation: navigation,
+            resources: resources
+          });
+        })()
+        """##
     }
 }

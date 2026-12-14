@@ -86,6 +86,10 @@ public enum CLI {
             case "ash":
                 return ash(invocation, client: client, paths: paths, format: format)
             case "watch":
+                if hasMonitorCondition(invocation) {
+                    let request = try makeRequest(invocation, verb: "monitor", stdoutIsTTY: stdoutIsTTY)
+                    return emit(try client.send(request), format: format)
+                }
                 return Watch.run(invocation, client: client, format: format)
             case "run":
                 return ScriptRunner.run(invocation, client: client, format: format)
@@ -116,16 +120,19 @@ public enum CLI {
     /// timeout for a navigation that is still running.
     static let forwardedDeadlineVerbs: Set<String> = [
         "ignite", "wait-for", "back", "forward", "reload", "goto", "spark", "flicker", "fetch",
+        "monitor", "watch", "collect",
     ]
 
     static func defaultClientTimeout(for verb: String) -> TimeInterval {
         switch verb {
-        case "ignite", "goto", "back", "forward", "reload", "read": return 40
-        case "assay", "calibrate", "look", "wait-for", "flicker", "flame": return 30
-        case "solder": return 60
+        case "ignite", "goto", "back", "forward", "reload", "read", "act": return 40
+        case "assay", "calibrate", "look", "wait-for", "flicker", "flame", "monitor", "watch": return 30
+        case "solder": return 120
+        case "collect": return 900
         case "fume", "nozzle", "export-nozzle", "import-nozzle", "quench", "thaw", "ash", "gauge": return 15
         case "fetch": return 60
         case "cookies", "storage", "headers", "spark", "eval": return 10
+        case "locate", "forms", "diagnose", "approvals", "memory": return 30
         default: return 8
         }
     }
@@ -138,6 +145,8 @@ public enum CLI {
         case "wait-for": return invocation.global.timeout ?? 10
         case "spark", "eval": return invocation.global.timeout ?? 0.25
         case "fetch": return invocation.global.timeout ?? 60
+        case "monitor", "watch": return invocation.global.timeout ?? 30
+        case "collect": return invocation.global.timeout ?? 30
         default: return invocation.global.timeout ?? 30
         }
     }
@@ -258,11 +267,13 @@ public enum CLI {
             }
             return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
         case "click", "fill", "select", "upload":
+            applyApprovalOptions(invocation, to: &options)
             return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
         case "press":
             if let on = invocation.value("--on") {
                 options["on"] = .string(on)
             }
+            applyApprovalOptions(invocation, to: &options)
             return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
         case "wait-for":
             let timeout = invocation.global.timeout ?? 10
@@ -400,9 +411,140 @@ public enum CLI {
             }
             if let nozzle = invocation.value("--nozzle") { options["nozzle"] = .string(nozzle) }
             return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "locate":
+            guard invocation.arguments.first != nil else {
+                throw ParseError.message("locate needs a session id")
+            }
+            applySemanticOptions(invocation, to: &options)
+            if invocation.flag("--memory") { options["memory"] = .bool(true) }
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "act":
+            guard invocation.arguments.first != nil else {
+                throw ParseError.message("act needs a session id")
+            }
+            applySemanticOptions(invocation, to: &options)
+            if let action = invocation.value("--action") { options["action"] = .string(action) }
+            if let value = invocation.value("--value") { options["value"] = .string(value) }
+            if let key = invocation.value("--key") { options["key"] = .string(key) }
+            let files = invocation.repeated("--file")
+            if !files.isEmpty { options["files"] = .array(files.map(JSONValue.string)) }
+            if invocation.flag("--memory") { options["memory"] = .bool(true) }
+            if invocation.flag("--learn") { options["learn"] = .bool(true) }
+            applyApprovalOptions(invocation, to: &options)
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "forms":
+            guard invocation.arguments.first != nil else {
+                throw ParseError.message("forms needs a session id")
+            }
+            if let form = invocation.value("--form") { options["form"] = .string(form) }
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "monitor", "watch":
+            guard invocation.arguments.first != nil else {
+                throw ParseError.message("\(verb) needs a session id")
+            }
+            applyMonitorOptions(invocation, to: &options)
+            options["timeout_ms"] = .int(Int((invocation.global.timeout ?? 30) * 1000))
+            return WireRequest(verb: "monitor", arguments: [invocation.arguments[0]], options: options)
+        case "collect":
+            var urls = invocation.arguments
+            if let from = invocation.value("--from") {
+                guard let text = try? String(contentsOfFile: from, encoding: .utf8) else {
+                    throw ParseError.message("could not read --from \(from)")
+                }
+                urls += text
+                    .components(separatedBy: .newlines)
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+            }
+            guard !urls.isEmpty else {
+                throw ParseError.message("collect needs at least one URL")
+            }
+            if let raw = invocation.value("--concurrency") {
+                guard let value = Int(raw), value > 0 else {
+                    throw ParseError.message("--concurrency must be a positive integer")
+                }
+                options["concurrency"] = .int(value)
+            }
+            if let raw = invocation.value("--max-blocks") {
+                guard let value = Int(raw), value > 0 else {
+                    throw ParseError.message("--max-blocks must be a positive integer")
+                }
+                options["max_blocks"] = .int(value)
+            }
+            if let raw = invocation.value("--max-chars") {
+                guard let value = Int(raw), value > 0 else {
+                    throw ParseError.message("--max-chars must be a positive integer")
+                }
+                options["max_chars"] = .int(value)
+            }
+            if invocation.flag("--keep") { options["keep"] = .bool(true) }
+            if let nozzle = invocation.value("--nozzle") { options["nozzle"] = .string(nozzle) }
+            if invocation.flag("--ignore-robots") { options["ignore_robots"] = .bool(true) }
+            options["timeout_ms"] = .int(Int((invocation.global.timeout ?? 30) * 1000))
+            return WireRequest(verb: verb, arguments: urls, options: options)
+        case "diagnose":
+            guard invocation.arguments.first != nil else {
+                throw ParseError.message("diagnose needs a session id")
+            }
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
+        case "approvals", "approval":
+            options["all"] = .bool(invocation.flag("--all"))
+            if let status = invocation.value("--status") { options["status"] = .string(status) }
+            if let note = invocation.value("--note") { options["note"] = .string(note) }
+            options["yes"] = .bool(invocation.global.yes)
+            return WireRequest(verb: "approvals", arguments: invocation.arguments, options: options)
+        case "memory":
+            if let host = invocation.value("--domain") { options["domain"] = .string(host) }
+            if let key = invocation.value("--key") { options["key"] = .string(key) }
+            options["all"] = .bool(invocation.flag("--all"))
+            options["yes"] = .bool(invocation.global.yes)
+            options["dry"] = .bool(invocation.global.dry || invocation.flag("--dry"))
+            return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
         default:
             return WireRequest(verb: verb, arguments: invocation.arguments, options: options)
         }
+    }
+
+    private static func applyApprovalOptions(_ invocation: Invocation, to options: inout JSONObject) {
+        if let approval = invocation.value("--approval") { options["approval_id"] = .string(approval) }
+        if invocation.flag("--require-approval") { options["require_approval"] = .bool(true) }
+        if let reason = invocation.value("--reason") { options["approval_reason"] = .string(reason) }
+    }
+
+    private static func applySemanticOptions(_ invocation: Invocation, to options: inout JSONObject) {
+        for key in ["role", "name", "text", "href"] {
+            if let value = invocation.value("--" + key) { options[key] = .string(value) }
+        }
+        if invocation.flag("--fuzzy") { options["fuzzy"] = .bool(true) }
+        if let raw = invocation.value("--max") {
+            if let value = Int(raw), value > 0 { options["max"] = .int(value) }
+        }
+        if let raw = invocation.value("--nth") {
+            if let value = Int(raw), value >= 0 { options["nth"] = .int(value) }
+        }
+    }
+
+    private static func applyMonitorOptions(_ invocation: Invocation, to options: inout JSONObject) {
+        for key in ["until-text", "until-gone", "until-changed", "until-url", "until-title"] {
+            if let value = invocation.value("--" + key) {
+                options[key.replacingOccurrences(of: "-", with: "_")] = .string(value)
+            }
+        }
+        if invocation.flag("--until-any-change") { options["until_any_change"] = .bool(true) }
+        if let raw = invocation.value("--poll") {
+            if let seconds = ArgumentParser.parseDuration(raw) {
+                options["poll_ms"] = .int(Int(seconds * 1000))
+            }
+        }
+        if let raw = invocation.value("--max-polls"), let value = Int(raw), value > 0 {
+            options["max_polls"] = .int(value)
+        }
+    }
+
+    static func hasMonitorCondition(_ invocation: Invocation) -> Bool {
+        if invocation.flag("--until-any-change") { return true }
+        return ["--until-text", "--until-gone", "--until-changed", "--until-url", "--until-title"]
+            .contains { invocation.value($0) != nil }
     }
 
     private static func completions(_ invocation: Invocation) -> Int32 {
@@ -720,6 +862,33 @@ public enum CLI {
         if let error = Wire.error(from: object) {
             var lines = ["error: \(error.message)"]
             if let hint = error.hint { lines.append("hint:  \(hint)") }
+            if let approval = object["approval"]?.objectValue {
+                lines.append("approval \(approval["id"]?.stringValue ?? "?"): \(approval["status"]?.stringValue ?? "pending")")
+                if let target = approval["target"]?.stringValue { lines.append("  target: \(target)") }
+                if let seconds = approval["expires_in_seconds"]?.doubleValue {
+                    lines.append("  expires in \(formatSeconds(seconds))")
+                }
+            }
+            if let condition = object["condition"]?.objectValue,
+               let kind = condition["kind"]?.stringValue {
+                lines.append("condition: \(kind) \(condition["value"]?.stringValue ?? condition["block"]?.stringValue ?? "")")
+                lines.append("  polls \(object["polls"]?.intValue ?? 0), \(object["elapsed_ms"]?.intValue ?? 0) ms")
+            }
+            if let candidates = object["matches"]?.arrayValue, !candidates.isEmpty {
+                lines.append("candidates:")
+                lines.append(contentsOf: candidates.compactMap { $0["line"]?.stringValue }.prefix(10))
+            }
+            if let failures = object["failures"]?.arrayValue, !failures.isEmpty {
+                lines.append("failed pages:")
+                for value in failures.prefix(10) {
+                    guard let page = value.objectValue else { continue }
+                    lines.append("  \(page["url"]?.stringValue ?? "")  \(page["error_message"]?.stringValue ?? "")}")
+                }
+            }
+            if let near = object["near_misses"]?.arrayValue, !near.isEmpty {
+                lines.append("near misses (not actionable):")
+                lines.append(contentsOf: near.compactMap { $0["line"]?.stringValue }.prefix(5))
+            }
             if let checks = object["checks"]?.arrayValue, !checks.isEmpty {
                 lines.append("")
                 lines.append(contentsOf: renderChecks(checks))
@@ -728,6 +897,28 @@ public enum CLI {
                 lines.append("sessions: \(sessions["count"]?.intValue ?? 0)")
             }
             return lines.joined(separator: "\n")
+        }
+
+        if object["form_count"] != nil, object["forms"]?.arrayValue != nil {
+            return renderForms(object)
+        }
+        if object["result_count"] != nil, object["pages"]?.arrayValue != nil {
+            return renderCollect(object)
+        }
+        if object["dom"]?.objectValue != nil, object["navigation"]?.objectValue != nil {
+            return renderDiagnose(object)
+        }
+        if object["met"]?.boolValue != nil, object["condition"] != nil {
+            return renderMonitor(object)
+        }
+        if object["pending"]?.intValue != nil, object["approvals"]?.arrayValue != nil {
+            return renderApprovals(object)
+        }
+        if object["domain_count"] != nil, object["domains"]?.arrayValue != nil {
+            return renderMemoryList(object)
+        }
+        if object["domain"]?.objectValue != nil, object["entries"]?.arrayValue != nil {
+            return renderMemoryShow(object)
         }
 
         if let stats = object["stats"]?.objectValue {
@@ -789,8 +980,15 @@ public enum CLI {
         }
 
         if let matches = object["matches"]?.arrayValue {
-            if matches.isEmpty { return "no matches" }
-            return matches.compactMap { $0["line"]?.stringValue }.joined(separator: "\n")
+            if matches.isEmpty {
+                if let near = object["near_misses"]?.arrayValue, !near.isEmpty {
+                    return "no exact match; rerun with --fuzzy for near matches:\n"
+                        + near.compactMap { $0["line"]?.stringValue }.joined(separator: "\n")
+                }
+                return "no matches"
+            }
+            let prefix = object["ambiguous"]?.boolValue == true ? "ambiguous; candidates:\n" : ""
+            return prefix + matches.compactMap { $0["line"]?.stringValue }.joined(separator: "\n")
         }
         if let markdown = object["markdown"]?.stringValue, !markdown.isEmpty {
             return markdown
@@ -1028,6 +1226,148 @@ public enum CLI {
         }
 
         return prettyJSON(object)
+    }
+
+    private static func renderForms(_ object: JSONObject) -> String {
+        var lines: [String] = []
+        let forms = object["forms"]?.arrayValue ?? []
+        if forms.isEmpty {
+            lines.append("no forms")
+        }
+        for value in forms {
+            guard let form = value.objectValue else { continue }
+            let key = form["key"]?.stringValue ?? "?"
+            let label = form["name"]?.stringValue ?? form["id"]?.stringValue ?? ""
+            let valid = form["submittable"]?.boolValue == true ? "ready" : "blocked"
+            lines.append("form \(key) \(label)  \(valid)")
+            if let action = form["action"]?.stringValue, !action.isEmpty {
+                lines.append("  \(form["method"]?.stringValue ?? "get") \(action)")
+            }
+            for fieldValue in form["fields"]?.arrayValue ?? [] {
+                guard let field = fieldValue.objectValue else { continue }
+                var markers: [String] = []
+                if field["required"]?.boolValue == true { markers.append("required") }
+                if field["missing"]?.boolValue == true { markers.append("MISSING") }
+                if field["sensitive"]?.boolValue == true { markers.append("secret") }
+                if field["disabled"]?.boolValue == true { markers.append("disabled") }
+                if field["validity"]?.stringValue == "invalid" { markers.append("invalid") }
+                let suffix = markers.isEmpty ? "" : "  [\(markers.joined(separator: ","))]"
+                let name = field["name"]?.stringValue ?? field["label"]?.stringValue ?? ""
+                lines.append("  \(field["block"]?.stringValue ?? "?")  \(field["role"]?.stringValue ?? "")  \(name)\(suffix)")
+                if let message = field["validation_message"]?.stringValue, !message.isEmpty {
+                    lines.append("      \(message)")
+                }
+            }
+            for submit in form["submit_controls"]?.arrayValue ?? [] {
+                guard let control = submit.objectValue else { continue }
+                lines.append("  submit \(control["block"]?.stringValue ?? "?")  \(control["name"]?.stringValue ?? "")")
+            }
+            if let missing = form["missing_required"]?.arrayValue, !missing.isEmpty {
+                lines.append("  missing: \(missing.compactMap(\.stringValue).joined(separator: " "))")
+            }
+        }
+        if let unbound = object["unbound_fields"]?.arrayValue, !unbound.isEmpty {
+            lines.append("unbound fields: \(unbound.count)")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func renderCollect(_ object: JSONObject) -> String {
+        let pages = object["pages"]?.arrayValue ?? []
+        var lines = [
+            "\(object["result_count"]?.intValue ?? 0) result(s), \(object["duplicate_count"]?.intValue ?? 0) duplicate(s), \(object["failure_count"]?.intValue ?? 0) failure(s)  (\(object["elapsed_ms"]?.intValue ?? 0) ms, concurrency \(object["concurrency"]?.intValue ?? 1))",
+        ]
+        for value in pages {
+            guard let page = value.objectValue else { continue }
+            let status = page["status"]?.stringValue ?? "?"
+            var line = "  \(status)  \(page["url"]?.stringValue ?? "")"
+            if let dup = page["duplicate_of"]?.stringValue { line += "  duplicate of \(dup)" }
+            if let error = page["error_message"]?.stringValue { line += "  \(error)" }
+            if let title = page["title"]?.stringValue, !title.isEmpty, status == "ok" {
+                line += "  — \(title)"
+            }
+            lines.append(line)
+        }
+        if object["partial"]?.boolValue == true { lines.append("partial: some pages failed") }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func renderDiagnose(_ object: JSONObject) -> String {
+        let navigation = object["navigation"]?.objectValue ?? [:]
+        let dom = object["dom"]?.objectValue ?? [:]
+        let console = object["console"]?.objectValue ?? [:]
+        let resources = object["resources"]?.objectValue ?? [:]
+        var lines = [
+            "\(object["session"]?.stringValue ?? "?")  \(object["url"]?.stringValue ?? "")",
+            "  \(object["title"]?.stringValue ?? "")",
+            "  status \(object["http_status"]?.intValue.map(String.init) ?? "?")  nav \(navigation["status"]?.stringValue ?? "?")  ready \(dom["ready_state"]?.stringValue ?? "?")  loading \(object["loading"]?.boolValue == true ? "yes" : "no")",
+            "  console \(console["errors"]?.arrayValue?.count ?? 0) error(s), \(console["warnings"]?.arrayValue?.count ?? 0) warning(s)  resources \(resources["count"]?.intValue ?? 0)  \(formatBytes(resources["transfer_bytes"]?.intValue ?? 0))",
+        ]
+        for error in (console["errors"]?.arrayValue ?? []).prefix(5) {
+            guard let entry = error.objectValue else { continue }
+            lines.append("  ! \(entry["message"]?.stringValue ?? "")")
+        }
+        for resource in (resources["failed"]?.arrayValue ?? []).prefix(5) {
+            guard let entry = resource.objectValue else { continue }
+            lines.append("  failed \(entry["status"]?.intValue ?? 0) \(entry["name"]?.stringValue ?? "")")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func renderMonitor(_ object: JSONObject) -> String {
+        let condition = object["condition"]?.objectValue ?? [:]
+        let kind = condition["kind"]?.stringValue ?? "?"
+        let value = condition["value"]?.stringValue ?? condition["block"]?.stringValue ?? ""
+        var lines = [
+            "\(object["met"]?.boolValue == true ? "met" : "not met")  \(kind) \(value)  after \(object["elapsed_ms"]?.intValue ?? 0) ms / \(object["polls"]?.intValue ?? 0) poll(s)",
+        ]
+        if let block = object["block"]?.stringValue { lines.append("  block \(block)") }
+        if let before = object["before"]?.stringValue { lines.append("  before: \(before)") }
+        if let after = object["after"]?.stringValue { lines.append("  after:  \(after)") }
+        if let diff = object["diff_text"]?.stringValue, !diff.isEmpty { lines.append(diff) }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func renderApprovals(_ object: JSONObject) -> String {
+        let approvals = object["approvals"]?.arrayValue ?? []
+        if approvals.isEmpty { return "no approvals" }
+        var lines = ["ID                STATUS     ACTION    TARGET"]
+        for value in approvals {
+            guard let approval = value.objectValue else { continue }
+            let id = approval["id"]?.stringValue ?? "?"
+            let status = approval["status"]?.stringValue ?? "?"
+            let action = approval["action"]?.stringValue ?? ""
+            let target = approval["target"]?.stringValue ?? ""
+            let expired = approval["expired"]?.boolValue == true ? " expired" : ""
+            lines.append("\(id.padding(toLength: 18, withPad: " ", startingAt: 0)) \(status.padding(toLength: 10, withPad: " ", startingAt: 0)) \(action.padding(toLength: 9, withPad: " ", startingAt: 0)) \(target)\(expired)")
+        }
+        lines.append("pending \(object["pending"]?.intValue ?? 0)")
+        return lines.joined(separator: "\n")
+    }
+
+    private static func renderMemoryList(_ object: JSONObject) -> String {
+        let domains = object["domains"]?.arrayValue ?? []
+        if domains.isEmpty { return "site memory is empty" }
+        var lines = ["HOST  ENTRIES"]
+        for value in domains {
+            guard let domain = value.objectValue else { continue }
+            lines.append("\(domain["host"]?.stringValue ?? "?")  \(domain["entries"]?.intValue ?? 0)")
+        }
+        lines.append("\(object["entry_count"]?.intValue ?? 0) entr(ies), \(formatBytes(object["bytes"]?.intValue ?? 0)), enabled \(object["enabled"]?.boolValue == true ? "yes" : "no")")
+        return lines.joined(separator: "\n")
+    }
+
+    private static func renderMemoryShow(_ object: JSONObject) -> String {
+        let domain = object["domain"]?.objectValue ?? [:]
+        var lines = ["\(domain["host"]?.stringValue ?? "?")  \(domain["entries"]?.intValue ?? 0) entry(ies)"]
+        for value in object["entries"]?.arrayValue ?? [] {
+            guard let entry = value.objectValue else { continue }
+            var line = "  \(entry["role"]?.stringValue ?? "")  \(entry["name"]?.stringValue ?? "")"
+            if let href = entry["href"]?.stringValue { line += "  \(href)" }
+            if entry["sensitive"]?.boolValue == true { line += "  [secret field]" }
+            lines.append(line)
+        }
+        return lines.joined(separator: "\n")
     }
 
     private static func renderChecks(_ checks: [JSONValue]) -> [String] {

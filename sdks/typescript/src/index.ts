@@ -113,3 +113,149 @@ export function gauge(options: RunOptions = {}): Promise<BlowtorchResponse> {
 export function ashStats(options: RunOptions = {}): Promise<BlowtorchResponse> {
   return run("ash", ["stats"], options);
 }
+
+export interface SemanticOptions {
+  role?: string;
+  name?: string;
+  text?: string;
+  href?: string;
+  fuzzy?: boolean;
+  nth?: number;
+  memory?: boolean;
+}
+
+function semanticFlags(options: SemanticOptions): string[] {
+  const flags: string[] = [];
+  if (options.role) flags.push("--role", options.role);
+  if (options.name) flags.push("--name", options.name);
+  if (options.text) flags.push("--text", options.text);
+  if (options.href) flags.push("--href", options.href);
+  if (options.fuzzy) flags.push("--fuzzy");
+  if (options.nth !== undefined) flags.push("--nth", String(options.nth));
+  if (options.memory) flags.push("--memory");
+  return flags;
+}
+
+export function locate(
+  session: string,
+  options: RunOptions & SemanticOptions = {},
+): Promise<BlowtorchResponse> {
+  return run("locate", [session, ...semanticFlags(options)], options);
+}
+
+export interface ActOptions extends SemanticOptions {
+  action?: "click" | "fill" | "select" | "press" | "upload";
+  value?: string;
+  key?: string;
+  files?: string[];
+  learn?: boolean;
+  approvalId?: string;
+  requiresApproval?: boolean;
+  reason?: string;
+}
+
+export function act(
+  session: string,
+  options: RunOptions & ActOptions = {},
+): Promise<BlowtorchResponse> {
+  const flags = semanticFlags(options);
+  flags.push("--action", options.action ?? "click");
+  if (options.value !== undefined) flags.push("--value", options.value);
+  if (options.key !== undefined) flags.push("--key", options.key);
+  for (const file of options.files ?? []) flags.push("--file", file);
+  if (options.learn) flags.push("--learn");
+  if (options.approvalId) flags.push("--approval", options.approvalId);
+  if (options.requiresApproval) flags.push("--require-approval");
+  if (options.reason) flags.push("--reason", options.reason);
+  return run("act", [session, ...flags], options);
+}
+
+export function forms(
+  session: string,
+  options: RunOptions & { form?: string } = {},
+): Promise<BlowtorchResponse> {
+  return run("forms", options.form ? [session, "--form", options.form] : [session], options);
+}
+
+export interface MonitorOptions {
+  untilText?: string;
+  untilGone?: string;
+  untilChanged?: string;
+  untilUrl?: string;
+  untilTitle?: string;
+  anyChange?: boolean;
+  pollMs?: number;
+  maxPolls?: number;
+  timeoutMs?: number;
+}
+
+export function monitor(
+  session: string,
+  options: RunOptions & MonitorOptions = {},
+): Promise<BlowtorchResponse> {
+  const flags: string[] = [];
+  if (options.untilText) flags.push("--until-text", options.untilText);
+  if (options.untilGone) flags.push("--until-gone", options.untilGone);
+  if (options.untilChanged) flags.push("--until-changed", options.untilChanged);
+  if (options.untilUrl) flags.push("--until-url", options.untilUrl);
+  if (options.untilTitle) flags.push("--until-title", options.untilTitle);
+  if (options.anyChange) flags.push("--until-any-change");
+  if (options.pollMs !== undefined) flags.push("--poll", `${options.pollMs}ms`);
+  if (options.maxPolls !== undefined) flags.push("--max-polls", String(options.maxPolls));
+  if (options.timeoutMs !== undefined) flags.push("--timeout", `${options.timeoutMs}ms`);
+  return run("monitor", [session, ...flags], options);
+}
+
+export interface CollectOptions {
+  concurrency?: number;
+  maxBlocks?: number;
+  maxChars?: number;
+  keep?: boolean;
+  nozzle?: string;
+  ignoreRobots?: boolean;
+}
+
+export function collect(
+  urls: string[],
+  options: RunOptions & CollectOptions = {},
+): Promise<BlowtorchResponse> {
+  const flags: string[] = [];
+  if (options.concurrency !== undefined) flags.push("--concurrency", String(options.concurrency));
+  if (options.maxBlocks !== undefined) flags.push("--max-blocks", String(options.maxBlocks));
+  if (options.maxChars !== undefined) flags.push("--max-chars", String(options.maxChars));
+  if (options.keep) flags.push("--keep");
+  if (options.nozzle) flags.push("--nozzle", options.nozzle);
+  if (options.ignoreRobots) flags.push("--ignore-robots");
+  return run("collect", [...urls, ...flags], options);
+}
+
+export function diagnose(session: string, options: RunOptions = {}): Promise<BlowtorchResponse> {
+  return run("diagnose", [session], options);
+}
+
+export function memoryList(options: RunOptions = {}): Promise<BlowtorchResponse> {
+  return run("memory", ["list"], options);
+}
+
+export function memoryLearn(session: string, options: RunOptions = {}): Promise<BlowtorchResponse> {
+  return run("memory", ["learn", session], options);
+}
+
+export function memoryForget(
+  host: string,
+  options: RunOptions & { key?: string } = {},
+): Promise<BlowtorchResponse> {
+  return run("memory", options.key ? ["forget", host, "--key", options.key] : ["forget", host], options);
+}
+
+export function approvalsList(options: RunOptions = {}): Promise<BlowtorchResponse> {
+  return run("approvals", ["list"], options);
+}
+
+export function approvalsDecide(
+  approvalId: string,
+  options: RunOptions & { approve?: boolean; note?: string } = {},
+): Promise<BlowtorchResponse> {
+  const action = options.approve === false ? "reject" : "approve";
+  return run("approvals", options.note ? [action, approvalId, "--note", options.note] : [action, approvalId], options);
+}

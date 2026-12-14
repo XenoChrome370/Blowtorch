@@ -36,6 +36,20 @@ public struct TorchConfig: Codable, Equatable, Sendable {
     public var hostRateMs: Double
     public var respectRobots: Bool
     public var downloadAllow: [String]
+    /// Verbs that always need a human approval before they run.
+    public var approvalActions: [String]
+    /// Best-effort substrings matched against a target's accessible name.
+    public var approvalKeywords: [String]
+    /// How long a pending approval remains valid.
+    public var approvalTTLSeconds: Double
+    /// Optional, local-only site knowledge. Off by default.
+    public var memoryEnabled: Bool
+    public var memoryMaxEntries: Int
+    public var memoryTTLSeconds: Double
+    public var memoryMaxBytes: Int
+    /// Capture console errors/warnings for `bt diagnose`. Set false to remove
+    /// the small per-document instrumentation hook entirely.
+    public var diagnosticsHook: Bool
     public var verbs: [String: JSONObject]
 
     public enum CodingKeys: String, CodingKey {
@@ -56,6 +70,14 @@ public struct TorchConfig: Codable, Equatable, Sendable {
         case hostRateMs = "host_rate_ms"
         case respectRobots = "respect_robots"
         case downloadAllow = "download_allow"
+        case approvalActions = "approval_actions"
+        case approvalKeywords = "approval_keywords"
+        case approvalTTLSeconds = "approval_ttl_seconds"
+        case memoryEnabled = "memory_enabled"
+        case memoryMaxEntries = "memory_max_entries"
+        case memoryTTLSeconds = "memory_ttl_seconds"
+        case memoryMaxBytes = "memory_max_bytes"
+        case diagnosticsHook = "diagnostics_hook"
         case verbs
     }
 
@@ -77,6 +99,14 @@ public struct TorchConfig: Codable, Equatable, Sendable {
         hostRateMs: Double = 250,
         respectRobots: Bool = true,
         downloadAllow: [String] = [],
+        approvalActions: [String] = [],
+        approvalKeywords: [String] = [],
+        approvalTTLSeconds: Double = 120,
+        memoryEnabled: Bool = false,
+        memoryMaxEntries: Int = 256,
+        memoryTTLSeconds: Double = 30 * 24 * 60 * 60,
+        memoryMaxBytes: Int = 4 * 1024 * 1024,
+        diagnosticsHook: Bool = true,
         verbs: [String: JSONObject] = [:]
     ) {
         self.version = version
@@ -96,6 +126,14 @@ public struct TorchConfig: Codable, Equatable, Sendable {
         self.hostRateMs = hostRateMs
         self.respectRobots = respectRobots
         self.downloadAllow = downloadAllow
+        self.approvalActions = approvalActions
+        self.approvalKeywords = approvalKeywords
+        self.approvalTTLSeconds = approvalTTLSeconds
+        self.memoryEnabled = memoryEnabled
+        self.memoryMaxEntries = memoryMaxEntries
+        self.memoryTTLSeconds = memoryTTLSeconds
+        self.memoryMaxBytes = memoryMaxBytes
+        self.diagnosticsHook = diagnosticsHook
         self.verbs = verbs
     }
 
@@ -119,6 +157,14 @@ public struct TorchConfig: Codable, Equatable, Sendable {
         hostRateMs = try container.decodeIfPresent(Double.self, forKey: .hostRateMs) ?? defaults.hostRateMs
         respectRobots = try container.decodeIfPresent(Bool.self, forKey: .respectRobots) ?? defaults.respectRobots
         downloadAllow = try container.decodeIfPresent([String].self, forKey: .downloadAllow) ?? defaults.downloadAllow
+        approvalActions = try container.decodeIfPresent([String].self, forKey: .approvalActions) ?? defaults.approvalActions
+        approvalKeywords = try container.decodeIfPresent([String].self, forKey: .approvalKeywords) ?? defaults.approvalKeywords
+        approvalTTLSeconds = try container.decodeIfPresent(Double.self, forKey: .approvalTTLSeconds) ?? defaults.approvalTTLSeconds
+        memoryEnabled = try container.decodeIfPresent(Bool.self, forKey: .memoryEnabled) ?? defaults.memoryEnabled
+        memoryMaxEntries = try container.decodeIfPresent(Int.self, forKey: .memoryMaxEntries) ?? defaults.memoryMaxEntries
+        memoryTTLSeconds = try container.decodeIfPresent(Double.self, forKey: .memoryTTLSeconds) ?? defaults.memoryTTLSeconds
+        memoryMaxBytes = try container.decodeIfPresent(Int.self, forKey: .memoryMaxBytes) ?? defaults.memoryMaxBytes
+        diagnosticsHook = try container.decodeIfPresent(Bool.self, forKey: .diagnosticsHook) ?? defaults.diagnosticsHook
         verbs = try container.decodeIfPresent([String: JSONObject].self, forKey: .verbs) ?? defaults.verbs
     }
 
@@ -145,6 +191,14 @@ public struct TorchConfig: Codable, Equatable, Sendable {
             "host_rate_ms": .double(hostRateMs),
             "respect_robots": .bool(respectRobots),
             "download_allow": .array(downloadAllow.map(JSONValue.string)),
+            "approval_actions": .array(approvalActions.map(JSONValue.string)),
+            "approval_keywords": .array(approvalKeywords.map(JSONValue.string)),
+            "approval_ttl_seconds": .double(approvalTTLSeconds),
+            "memory_enabled": .bool(memoryEnabled),
+            "memory_max_entries": .int(memoryMaxEntries),
+            "memory_ttl_seconds": .double(memoryTTLSeconds),
+            "memory_max_bytes": .int(memoryMaxBytes),
+            "diagnostics_hook": .bool(diagnosticsHook),
             "verbs": .object(verbs.mapValues(JSONValue.object)),
         ]
     }
@@ -168,6 +222,14 @@ public struct TorchConfig: Codable, Equatable, Sendable {
         case "host_rate_ms": return .double(hostRateMs)
         case "respect_robots": return .bool(respectRobots)
         case "download_allow": return .array(downloadAllow.map(JSONValue.string))
+        case "approval_actions": return .array(approvalActions.map(JSONValue.string))
+        case "approval_keywords": return .array(approvalKeywords.map(JSONValue.string))
+        case "approval_ttl_seconds": return .double(approvalTTLSeconds)
+        case "memory_enabled": return .bool(memoryEnabled)
+        case "memory_max_entries": return .int(memoryMaxEntries)
+        case "memory_ttl_seconds": return .double(memoryTTLSeconds)
+        case "memory_max_bytes": return .int(memoryMaxBytes)
+        case "diagnostics_hook": return .bool(diagnosticsHook)
         case "verbs": return .object(verbs.mapValues(JSONValue.object))
         default:
             guard key.hasPrefix("verbs.") else { throw ConfigError.unknownKey(key) }
@@ -276,6 +338,46 @@ public struct TorchConfig: Codable, Equatable, Sendable {
                 throw ConfigError.invalidValue(key, "expected an object")
             }
             verbs = object.compactMapValues(\.objectValue)
+        case "approval_actions":
+            guard let list = Self.stringList(value) else {
+                throw ConfigError.invalidValue(key, "expected an array or comma-separated list")
+            }
+            approvalActions = list.map { $0.lowercased() }
+        case "approval_keywords":
+            guard let list = Self.stringList(value) else {
+                throw ConfigError.invalidValue(key, "expected an array or comma-separated list")
+            }
+            approvalKeywords = list
+        case "approval_ttl_seconds":
+            guard let number = value.doubleValue, number > 0 else {
+                throw ConfigError.invalidValue(key, "expected a positive number of seconds")
+            }
+            approvalTTLSeconds = number
+        case "memory_enabled":
+            guard let flag = value.boolValue else {
+                throw ConfigError.invalidValue(key, "expected true or false")
+            }
+            memoryEnabled = flag
+        case "memory_max_entries":
+            guard let number = value.intValue, number > 0 else {
+                throw ConfigError.invalidValue(key, "expected a positive count")
+            }
+            memoryMaxEntries = number
+        case "memory_ttl_seconds":
+            guard let number = value.doubleValue, number > 0 else {
+                throw ConfigError.invalidValue(key, "expected a positive number of seconds")
+            }
+            memoryTTLSeconds = number
+        case "memory_max_bytes":
+            guard let number = value.intValue, number > 0 else {
+                throw ConfigError.invalidValue(key, "expected a positive byte count")
+            }
+            memoryMaxBytes = number
+        case "diagnostics_hook":
+            guard let flag = value.boolValue else {
+                throw ConfigError.invalidValue(key, "expected true or false")
+            }
+            diagnosticsHook = flag
         default:
             guard key.hasPrefix("verbs.") else { throw ConfigError.unknownKey(key) }
             let path = key.split(separator: ".").map(String.init)
@@ -311,6 +413,18 @@ public struct TorchConfig: Codable, Equatable, Sendable {
         var child = object[head]?.objectValue ?? [:]
         insert(value, into: &child, path: Array(path.dropFirst()))
         object[head] = .object(child)
+    }
+
+    private static func stringList(_ value: JSONValue) -> [String]? {
+        if let list = value.arrayValue {
+            return list.compactMap(\.stringValue)
+        }
+        if let text = value.stringValue {
+            return text.split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+        }
+        return nil
     }
 }
 

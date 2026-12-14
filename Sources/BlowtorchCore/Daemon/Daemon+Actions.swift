@@ -25,17 +25,26 @@ extension Daemon {
             guard PageScript.isBlockID(block) else {
                 return Wire.failure(.badArguments, message: "not a block id: \(block)", hint: "bt outline \(session.id)")
             }
+            let gate = approvalGate(
+                request: request,
+                session: session,
+                target: ApprovalTarget(action: verb, block: block, name: nil)
+            )
+            if let failure = gate.failure { return failure }
             let result = await action(session, block)
             ember.drop(url: (session.webView.url ?? session.currentURL)?.absoluteString ?? "")
             session.recordAction(block)
-            let response = actionResponse(sessionID: session.id, block: block, result: result)
-            ash.append([
+            var response = actionResponse(sessionID: session.id, block: block, result: result)
+            if let id = gate.consumed?.id { response["approval_id"] = .string(id) }
+            var event: JSONObject = [
                 "event": .string("action"),
                 "verb": .string(verb),
                 "session": .string(session.id),
                 "block": .string(block),
                 "navigated": .bool(result.navigated),
-            ])
+            ]
+            if let id = gate.consumed?.id { event["approval_id"] = .string(id) }
+            ash.append(event)
             return response
         }
     }
@@ -59,18 +68,34 @@ extension Daemon {
                 return Wire.failure(.badArguments, message: "not a block id: \(block)", hint: "bt outline \(session.id)")
             }
             let text = request.arguments[2...].joined(separator: " ")
+            let gate = approvalGate(
+                request: request,
+                session: session,
+                target: ApprovalTarget(action: "fill", block: block, name: nil)
+            )
+            if let failure = gate.failure { return failure }
             let result = await session.fill(block, text: text)
             ember.drop(url: (session.webView.url ?? session.currentURL)?.absoluteString ?? "")
             session.recordAction(block)
-            let response = actionResponse(sessionID: session.id, block: block, result: result)
-            ash.append([
+            var response = actionResponse(sessionID: session.id, block: block, result: result)
+            if let id = gate.consumed?.id { response["approval_id"] = .string(id) }
+            let sensitive = result.sensitive || session.isSensitiveBlock(block)
+            if sensitive { response["sensitive"] = .bool(true) }
+            var event: JSONObject = [
                 "event": .string("action"),
                 "verb": .string("fill"),
                 "session": .string(session.id),
                 "block": .string(block),
-                "text": .string(text),
                 "navigated": .bool(result.navigated),
-            ])
+            ]
+            if sensitive {
+                event["sensitive"] = .bool(true)
+                event["text_redacted"] = .bool(true)
+            } else {
+                event["text"] = .string(text)
+            }
+            if let id = gate.consumed?.id { event["approval_id"] = .string(id) }
+            ash.append(event)
             return response
         }
     }
@@ -87,18 +112,27 @@ extension Daemon {
             guard PageScript.isBlockID(block) else {
                 return Wire.failure(.badArguments, message: "not a block id: \(block)", hint: "bt outline \(session.id)")
             }
+            let gate = approvalGate(
+                request: request,
+                session: session,
+                target: ApprovalTarget(action: "select", block: block, name: nil)
+            )
+            if let failure = gate.failure { return failure }
             let result = await session.select(block, option: request.arguments[2])
             ember.drop(url: (session.webView.url ?? session.currentURL)?.absoluteString ?? "")
             session.recordAction(block)
-            let response = actionResponse(sessionID: session.id, block: block, result: result)
-            ash.append([
+            var response = actionResponse(sessionID: session.id, block: block, result: result)
+            if let id = gate.consumed?.id { response["approval_id"] = .string(id) }
+            var event: JSONObject = [
                 "event": .string("action"),
                 "verb": .string("select"),
                 "session": .string(session.id),
                 "block": .string(block),
                 "option": .string(request.arguments[2]),
                 "navigated": .bool(result.navigated),
-            ])
+            ]
+            if let id = gate.consumed?.id { event["approval_id"] = .string(id) }
+            ash.append(event)
             return response
         }
     }
@@ -118,10 +152,17 @@ extension Daemon {
             if let block, !PageScript.isBlockID(block) {
                 return Wire.failure(.badArguments, message: "not a block id: \(block)", hint: "bt outline \(session.id)")
             }
+            let gate = approvalGate(
+                request: request,
+                session: session,
+                target: ApprovalTarget(action: "press", block: block, name: nil)
+            )
+            if let failure = gate.failure { return failure }
             let result = await session.press(key, block: block)
             ember.drop(url: (session.webView.url ?? session.currentURL)?.absoluteString ?? "")
             session.recordAction(block)
-            let response = actionResponse(sessionID: session.id, block: block, result: result)
+            var response = actionResponse(sessionID: session.id, block: block, result: result)
+            if let id = gate.consumed?.id { response["approval_id"] = .string(id) }
             var fields: JSONObject = [
                 "event": .string("action"),
                 "verb": .string("press"),
@@ -130,6 +171,7 @@ extension Daemon {
                 "navigated": .bool(result.navigated),
             ]
             if let block { fields["block"] = .string(block) }
+            if let id = gate.consumed?.id { fields["approval_id"] = .string(id) }
             ash.append(fields)
             return response
         }
@@ -151,18 +193,27 @@ extension Daemon {
             for file in files where !FileManager.default.fileExists(atPath: file.path) {
                 return Wire.failure(.badArguments, message: "no such file: \(file.path)", hint: "pass local paths")
             }
+            let gate = approvalGate(
+                request: request,
+                session: session,
+                target: ApprovalTarget(action: "upload", block: block, name: nil)
+            )
+            if let failure = gate.failure { return failure }
             let result = await session.upload(block, files: files)
             ember.drop(url: (session.webView.url ?? session.currentURL)?.absoluteString ?? "")
             session.recordAction(block)
-            let response = actionResponse(sessionID: session.id, block: block, result: result)
-            ash.append([
+            var response = actionResponse(sessionID: session.id, block: block, result: result)
+            if let id = gate.consumed?.id { response["approval_id"] = .string(id) }
+            var event: JSONObject = [
                 "event": .string("action"),
                 "verb": .string("upload"),
                 "session": .string(session.id),
                 "block": .string(block),
                 "files": .array(files.map { .string($0.path) }),
                 "navigated": .bool(result.navigated),
-            ])
+            ]
+            if let id = gate.consumed?.id { event["approval_id"] = .string(id) }
+            ash.append(event)
             return response
         }
     }

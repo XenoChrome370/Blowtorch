@@ -74,7 +74,8 @@ extension Daemon {
             nozzleName: resolved.name,
             blue: resolved.blue,
             ceilings: ceilings,
-            mockHTML: mock
+            mockHTML: mock,
+            diagnosticsHook: configStore.config.diagnosticsHook
         )
         let network = await probeTask?.value
 

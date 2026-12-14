@@ -141,6 +141,43 @@ public enum AshReader {
                 case "upload":
                     arguments = [event["block"]?.stringValue ?? ""]
                     arguments += event["files"]?.arrayValue?.compactMap(\.stringValue) ?? []
+                case "act":
+                    guard let action = event["action"]?.stringValue,
+                          let locator = event["locator"]?.objectValue
+                    else { continue }
+                    var options: JSONObject = ["action": .string(action)]
+                    for key in ["role", "name", "text", "href"] {
+                        if let value = locator[key]?.stringValue, !value.isEmpty {
+                            options[key] = .string(value)
+                        }
+                    }
+                    if let fuzzy = locator["fuzzy"]?.boolValue, fuzzy {
+                        options["fuzzy"] = .bool(true)
+                    }
+                    if let nth = locator["nth"]?.intValue {
+                        options["nth"] = .int(nth)
+                    }
+                    switch action {
+                    case "click":
+                        break
+                    case "fill", "select":
+                        guard let value = event["value"]?.stringValue ?? event["text"]?.stringValue else {
+                            // A redacted secret fill cannot be replayed faithfully.
+                            continue
+                        }
+                        options["value"] = .string(value)
+                    case "press":
+                        guard let key = event["key"]?.stringValue else { continue }
+                        options["key"] = .string(key)
+                    case "upload":
+                        let files = event["files"]?.arrayValue?.compactMap(\.stringValue) ?? []
+                        guard !files.isEmpty else { continue }
+                        options["files"] = .array(files.map(JSONValue.string))
+                    default:
+                        continue
+                    }
+                    steps.append(AshReplayStep(verb: "act", arguments: [], options: options))
+                    continue
                 default:
                     continue
                 }

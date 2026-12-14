@@ -138,7 +138,8 @@ extension Daemon {
             nozzleName: resolved.name,
             blue: false,
             ceilings: TemperCeilings(),
-            mockHTML: snapshot.html.isEmpty ? nil : snapshot.html
+            mockHTML: snapshot.html.isEmpty ? nil : snapshot.html,
+            diagnosticsHook: configStore.config.diagnosticsHook
         )
         if let failure = outcome.failure {
             _ = sessions.snuff(id: outcome.sessionID)

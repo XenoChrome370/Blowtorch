@@ -65,6 +65,16 @@ public struct BlowtorchPaths: Equatable, Sendable {
         root.appendingPathComponent("quenched", isDirectory: true)
     }
 
+    /// Human-in-the-loop approval records, one JSON file per request.
+    public var approvalsDirectory: URL {
+        root.appendingPathComponent("approvals", isDirectory: true)
+    }
+
+    /// Optional local-only site knowledge, one JSON file per host.
+    public var memoryDirectory: URL {
+        root.appendingPathComponent("memory", isDirectory: true)
+    }
+
     public var downloadsDirectory: URL {
         root.appendingPathComponent("downloads", isDirectory: true)
     }
@@ -87,7 +97,7 @@ public struct BlowtorchPaths: Equatable, Sendable {
         for directory in [
             root, runDirectory, cacheDirectory, emberDirectory, looksDirectory,
             nozzlesDirectory, bundlesDirectory, keysDirectory, quenchedDirectory,
-            downloadsDirectory,
+            downloadsDirectory, approvalsDirectory, memoryDirectory,
         ] {
             try manager.createDirectory(at: directory, withIntermediateDirectories: true)
             try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)

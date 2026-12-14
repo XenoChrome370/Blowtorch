@@ -1,5 +1,5 @@
 cask "blowtorch" do
-  version "1.0.0"
+  version "1.1.0"
   sha256 "REPLACE_WITH_THE_DMG_SHA256"
 
   url "https://github.com/OWNER/blowtorch/releases/download/v#{version}/Blowtorch-#{version}.dmg"

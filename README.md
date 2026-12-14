@@ -7,15 +7,16 @@ native content-rule blocking, pre-resolved hosts — and drops the window. Pages
 off-screen `WKWebView`s inside a resident daemon, and a thin `bt` client opens, lists,
 and tears them down over a Unix socket. See [ROADMAP.md](ROADMAP.md) for the full design.
 
-> **Status: v1.0 (Phases 5–8).** The contract is frozen. Flicker change detection,
-> the Ash audit trail (tail/stats/replay), the Temper/Quench/Refractory/Gauge/Flue/
-> Fetch governors, Flame phase timings, the Torchlight terminal viewer, the `.btl`
-> batch runner, and the `bt mcp` Model Context Protocol server are all wired through
-> the daemon and CLI. Blue-flame sessions stay ephemeral; everything else can be
-> quenched and thawed.
+> **Status: v1.1 (agent intelligence).** Semantic locators (`locate`, `act`),
+> structured form understanding (`forms`), bounded condition monitoring
+> (`monitor`), multi-URL research (`collect`), page diagnostics (`diagnose`),
+> human approvals (`approvals`), and optional local site memory (`memory`) are
+> wired through the daemon, CLI, MCP, and SDKs. The v1.0 contract is unchanged:
+> every addition is additive, and existing verbs, fields, block ids, sessions,
+> and exit codes keep their meaning.
 >
-> Earlier phases (Strike, Beam, Pilot light, Spark, Nozzle) are complete and their
-> verbs remain unchanged.
+> Earlier phases (Strike, Beam, Pilot light, Spark, Nozzle, Flicker, Temper,
+> Torchlight, MCP/SDKs) are complete and their verbs remain unchanged.
 
 ## Shape
 
@@ -38,6 +39,11 @@ Package.swift
 Sources/
   BlowtorchProtocol/   request/response types, NDJSON codec, config types, paths
   BlowtorchCore/       off-screen WKWebView host, blocklist, preheat, daemon
+    Beam/              DOM walk, semantic locators, form summaries, page scripts
+    Approval/          human approval records with TTL and single use
+    Memory/            optional local-only site knowledge
+    Monitor/           bounded condition evaluation
+    Research/          multi-URL collection and deduplication
     Daemon/            lifecycle + request dispatch, plus one extension file per
                        verb family (Beam, Actions, Nozzle, Ash, Quench, …)
   blowtorchd/          resident daemon executable
@@ -88,6 +94,9 @@ bt ignite https://example.com --json
 bt read 4f2a --format markdown      # blocks carry stable ids
 bt outline 4f2a                    # headings + interactive elements
 bt find 4f2a refund                # matching block ids
+bt locate 4f2a --role button --name "Sign in"
+bt act 4f2a --role button --name "Sign in" --action click
+bt forms 4f2a                      # fields, validation, missing required
 bt click 4f2a b12                  # act by block id
 bt snuff 4f2a
 bt assay
@@ -107,6 +116,14 @@ interface; see `bt help` or the CLI contract in [ROADMAP.md](ROADMAP.md#cli-cont
 | `read <id\|url>` | Page as markdown/text with stable block ids; `--max`, `--cursor`, `--refresh` |
 | `outline <id>` | Headings and interactive elements, one line each |
 | `find <id> <text>` | Matching block ids plus context; literal by default, `--regex` opt-in |
+| `locate <id> --role r [--name n]` | Resolve intent to a block id; exact first, ambiguity returns candidates |
+| `act <id> --role r --name n --action v` | Click/fill/select/press/upload by intent, with ambiguity refusal |
+| `forms <id>` | Form boundaries, fields, validation, submit controls, missing required values |
+| `monitor <id> --until-*` | Bounded local polling until a text/block/URL/title change; returns only changes |
+| `collect <url>...` | Multi-URL research with concurrency, provenance, and dedupe |
+| `diagnose <id>` | URL, status, DOM readiness, console errors, and resource timing |
+| `approvals list\|show\|approve\|reject\|drop` | Human approval records bound to a session, action, and target |
+| `memory list\|show\|learn\|forget\|stats` | Optional local-only site knowledge |
 | `click` / `fill` / `press` / `select` / `upload` | Act on a block id from an outline |
 | `wait-for <id> <text>` | Poll until text appears |
 | `back` / `forward` / `reload` / `goto` | Move an existing session without a new ignite |
@@ -128,9 +145,9 @@ interface; see `bt help` or the CLI contract in [ROADMAP.md](ROADMAP.md#cli-cont
 | `gauge` | Thermal state: sessions, queue depth, RSS, ember bytes, what temper would refuse |
 | `fetch <url> --to <path>` | Deliberate download; records SHA-256 in Ash, refuses overwrite without `--force` |
 | `flame <id> [--recheck]` | DNS/connect/TLS/TTFB/DOM/text phase timings as JSON |
-| `watch <id>` | Read-only terminal view of the beam, last action highlighted |
-| `run <script.btl>` | Line-oriented batch script; first failure exits non-zero with a line number |
-| `mcp` | Model Context Protocol server over stdio (ignite, beam, click, flicker, snuff) |
+| `watch <id>` | Read-only terminal view; with `--until-*`, bounded condition monitoring |
+| `run <script.btl>` | Deterministic batch script with variables, assertions, conditionals, includes, retries |
+| `mcp` | Model Context Protocol server over stdio (browser, semantic, research, diagnostic, memory tools) |
 | `up` / `down` / `restart` | Own the daemon lifecycle |
 | `ping` | Daemon pid, uptime, and live session count |
 | `logs [--follow] [--lines N]` | Print the daemon log |
@@ -166,7 +183,9 @@ Everything lives under `~/.blowtorch` (override with `BLOWTORCH_HOME`):
 | `quenched/` | Frozen sessions written by `bt quench`, restored by `bt thaw` |
 | `downloads/` | Suggested destination for `bt fetch` |
 | `keys/id_ed25519` | Signing key for nozzle archives (mode `0600`) |
-| `ash.jsonl` | Audit trail: navigations, actions, sparks, fetches, solder, quench/thaw, temper |
+| `approvals/` | Human approval requests and decisions, one JSON file each |
+| `memory/` | Optional local-only site knowledge, one file per host |
+| `ash.jsonl` | Audit trail: navigations, actions, sparks, fetches, solder, quench/thaw, temper, approvals, memory |
 
 The idle watchdog quenches every session and exits after `damper_seconds` (default 600)
 with no requests. The daemon accepts exactly one request per connection and answers with
@@ -193,6 +212,14 @@ one line of sorted-key NDJSON.
   "host_rate_ms": 250,
   "respect_robots": true,
   "download_allow": [],
+  "approval_actions": [],
+  "approval_keywords": [],
+  "approval_ttl_seconds": 120,
+  "memory_enabled": false,
+  "memory_max_entries": 256,
+  "memory_ttl_seconds": 2592000,
+  "memory_max_bytes": 4194304,
+  "diagnostics_hook": true,
   "verbs": {}
 }
 ```
@@ -201,6 +228,17 @@ one line of sorted-key NDJSON.
 anything else is a string. Per-verb defaults use dotted keys such as
 `bt tune set verbs.ignite.private true`. `default_nozzle` names the identity
 `ignite`/`read` use when `--nozzle` is omitted.
+
+`approval_actions` names action names (`click`, `fill`, `select`, `press`,
+`upload`) that always require human approval; `--require-approval` is the
+explicit per-call trigger. `approval_keywords` is an optional best-effort list
+matched against a semantic target's accessible name for `act`; do not treat it
+as a security boundary on its own. `memory_enabled` defaults to `false` and gates
+learning and memory fallback. `diagnostics_hook` defaults to `true` and installs
+a small main-frame script that records capped console errors; set it to `false`
+to remove that instrumentation.
+`diagnostics_hook` defaults to `true` and installs a small main-frame script that
+records capped console errors; set it to `false` to remove that instrumentation.
 
 ## Beam and Ember
 
@@ -223,6 +261,112 @@ evicting oldest-first. `bt read <url>` on a hit returns without touching the
 network and reports `"source": "ember"`; `--refresh` forces a fetch. Uploads
 use WebKit's file-panel delegate, which is the programmatic equivalent of a
 person choosing the named files.
+
+## Semantic interaction and forms
+
+`read` now carries best-effort accessibility and form metadata on each block:
+`description`, `label`, `placeholder`, `input_type`, `required`, `disabled`,
+`checked`, `selected`, `expanded`, `pressed`, `readonly`, `sensitive`, `form`,
+`submit`, `validity`, `validation_message`, `filled`, `missing`, and `modal`.
+Native HTML state and the ARIA attributes the DOM exposes are used; WebKit's
+full accessibility tree is not part of its public web-content API, so an absent
+key means "the DOM did not say", not "proven false". Blocks without state keep
+their existing wire shape. Stable `bN` ids remain the canonical refs.
+
+`bt locate <id> --role button --name "Sign in"` resolves intent to a block id.
+Matching is exact after whitespace and case normalization. If several elements
+qualify the result is `ambiguous: true` with candidates, and `act` refuses
+the click. `--fuzzy` is explicit and labels matches with a score; near misses
+are disclosed but never actionable. `--nth N` is the intentional disambiguator.
+Roles normalize (`textfield`/`searchbox` → `textbox`, `combobox`/`listbox` →
+`select`, `switch` → `checkbox`). Every `act` re-extracts the live document, so
+a target is re-resolved after navigation instead of trusting a stale id.
+
+```bash
+bt locate 4f2a --role button --name "Sign in"
+bt act 4f2a --role textbox --name "Email" --action fill --value me@example.com
+bt act 4f2a --role button --name "Log in" --action click
+```
+
+`bt forms <id>` groups controls by their `<form>` boundary and reports field
+names, labels, input types, required/disabled state, current validation, submit
+controls, and missing required values. Field values are never included, so a
+password or token cannot leak through form inspection. `fill` on a field the
+page exposes as secret returns `sensitive: true`; its text is omitted from Ash
+and redacted from normal output. A password field's beam `value` is `""`.
+
+## Monitoring and research
+
+`bt monitor <id> --until-text "Order confirmed" --timeout 60s` polls the live
+DOM locally until one condition is met or the bounded timeout expires. Conditions
+are `--until-text`, `--until-gone`, `--until-changed bN`, `--until-url`,
+`--until-title`, and `--until-any-change`. `--until-gone` only fires after the
+text existed in the baseline and then disappeared. Polling defaults to 500 ms with a
+100 ms floor and a hard `--max-polls` cap; it never starts a background service.
+The response is `ok: true` with `met`, `reason`, `elapsed_ms`, `polls`, and only
+the final changed blocks/diff. A timeout is exit 2 with the same observation
+fields and `reason: "timeout"`. `bt watch --until-*` is the same operation with
+the existing viewer name; `bt watch <id>` alone still paints the terminal beam.
+
+`bt collect <url>...` opens explicit URLs (never a search engine) with bounded
+concurrency (1–8, capped by `max_concurrency`) and returns structured text with
+provenance. Each full result reports `url`, `final_url`, `status`, `http_status`,
+`title`, `content_hash`, `text`, `blocks`, `elapsed_ms`, and either an error or a
+`duplicate_of` pointer. Cross-page duplicates keep their own origin and are
+excluded from `results`; failures are listed separately, so a partial run still
+returns the pages that worked. The top-level `pages`, `duplicates`, and `failures`
+lists are lightweight summaries, so a large run does not repeat every block three
+times. Sessions are snuffed after extraction unless `--keep` is passed.
+`--from file` reads one URL per line.
+
+```bash
+bt monitor 4f2a --until-text "Order confirmed" --timeout 60s
+bt collect https://a.example https://b.example --concurrency 2
+bt collect --from urls.txt --max-chars 50000 --json
+```
+
+## Diagnostics
+
+`bt diagnose <id>` combines the native session state with one bounded page
+snapshot: URL, title, main-document HTTP status, loading state, last navigation
+source and failure, DOM `ready_state`, content type, stamped block count,
+console errors/warnings, Performance Resource Timing entries, and the last
+navigation timing. It is deliberately not a DevTools network inspector: WebKit
+does not expose request or response bodies, and Resource Timing is not a complete
+resource-failure list. The response says so in `limitations`. Console capture
+starts at document start when `diagnostics_hook` is enabled; the hook stores a
+capped 40-entry ring buffer and never records page content or headers.
+
+## Human approval
+
+Sensitive operations can pause for a person. `bt act ... --require-approval`
+(or `approval_actions` in config) creates an approval bound to the exact session,
+action, resolved block, and accessible name, with a TTL (`approval_ttl_seconds`,
+default 120 s). The daemon returns `approval_required` and does not act. A person
+runs `bt approvals approve <id>`; the agent retries with `--approval <id>`. The
+approval is consumed once, after which reuse fails with `approval_invalid`.
+Expired, rejected, mismatched, or consumed records are all refused and recorded
+in Ash. Existing `click`/`fill`/`select`/`press`/`upload` accept the same flags.
+Agents can request and present an approval; they cannot approve one through MCP.
+
+```bash
+bt act 4f2a --role button --name "Delete account" --action click --require-approval --reason "user asked"
+bt approvals list
+bt approvals approve 5f3c9a2e7b1d4c60
+bt act 4f2a --role button --name "Delete account" --action click --approval 5f3c9a2e7b1d4c60
+```
+
+## Local site memory
+
+`memory` is optional, local-only, and off by default (`bt tune set memory_enabled
+true`). `bt memory learn <id>` records non-secret structure: interactive roles and
+accessible names, sanitized link paths (query/fragment/userinfo stripped), form
+boundaries, and field metadata. Values, cookies, headers, and credentials are
+never stored. Files live under `~/.blowtorch/memory`, one per host keyed by a
+digest, bounded by `memory_max_entries`, `memory_max_bytes`, and TTL.
+`bt memory list|show|forget|stats` inspects and deletes it. `bt act ... --memory`
+may use a remembered name only after re-resolving that name against the live page;
+a stale structure can suggest, but it can never click on its own.
 
 ## Spark, Solder, Fume
 
@@ -279,10 +423,13 @@ without reloading or extracting. `--since <hash>` compares against a stored page
 version instead of the latest read.
 
 `ash.jsonl` records navigations, actions, sparks, fetches, solder bundles, quench
-/ thaw, and temper breaches. `bt ash tail [--follow]` prints events, `bt ash
+/ thaw, and temper breaches. v1.1 also records approval requests, decisions, and
+consumption, memory learning, monitor outcomes, and collection summaries. `bt ash tail [--follow]` prints events, `bt ash
 stats` totals requests, bytes, blocked trackers, and sparks, and `bt ash replay
 <session> [--dry] --nozzle name` re-runs a session's action list against a fresh
-identity. Replay stops at the first failure and reports the step number.
+identity. Replay stops at the first failure and reports the step number. Semantic
+`act` steps are replayed through their recorded role/name locator; a redacted
+secret fill has no value to replay and is skipped.
 
 ## Temper, Quench, Refractory
 
@@ -312,15 +459,31 @@ include the same `flame` object.
 
 `bt watch <id>` polls `read` and paints the beam with `bN` ids in the gutter, a
 `▶` on the last action's block, and a footer; it is read-only and exists so a
-person can see what the torch is aimed at.
+person can see what the torch is aimed at. With any `--until-*` flag it switches
+to the bounded condition monitor described above and prints one JSON/NDJSON
+result instead of repainting.
 
 ## Batch scripts and MCP
 
-`bt run session.btl` executes a line-oriented script. `@nozzle`, `@temper`, and
-`@preheat` set defaults; each command line reuses the normal parser; the runner
-threads the session id between commands. Every response is printed as one NDJSON
-object with `line` and `verb`, so `bt run` pipes straight into `jq`. The first
-failure stops the run with that command's exit code and line number.
+`bt run session.btl` executes a deterministic, line-oriented script. `@nozzle`,
+`@temper`, and `@preheat` set defaults; `@set`, `@capture`, `@session`, and `@use`
+manage variables and named sessions; `@if` / `@else` / `@end` branch on `ok`,
+`failed`, text, URL, title, status, or a variable; `@retry N delay=1s` retries
+the next command on transient failures; `@on-failure continue|stop` chooses how
+failures flow; `@fail` stops explicitly; and `@include file.btl` reuses fragments
+with cycle and depth checks. `$name` and `${name}` interpolate variables. Assertions
+are command lines: `assert text`, `assert no-text`, `assert url`, `assert title`,
+`assert status`, `assert blocks`, `assert field`, `assert nonempty`, `assert resolved`,
+`assert ambiguous`, `assert ok`, and `assert failed`. They inspect the previous
+command's response and never touch the network themselves. This is not a general programming language and has no
+arbitrary code execution.
+
+Every response is one NDJSON object with `line`, `verb`, `line_text`, and `source`,
+so `bt run` pipes straight into `jq`. Commands that may carry a secret (`fill`,
+`act`, `spark`, `storage`, `cookies`) report `line_text_redacted` instead of
+echoing their source line or value. The first unexpected failure stops the run
+with that command's exit code and line number; a failed assertion exits 2 with
+`assertion_failed`.
 
 ```
 # find the cheapest fare, then stop
@@ -328,29 +491,36 @@ failure stops the run with that command's exit code and line number.
 @temper rss=96mb wall=20s
 ignite https://flights.example/search
 read --format outline
-click b41
+assert text "Flights"
+@set result b41
+click $result
 wait-for "Results"
 read --grep CNY
+@capture fare text
+assert nonempty fare
 snuff
 ```
 
-`bt mcp` speaks Model Context Protocol over stdio. It exposes `ignite`, `beam`
-(`read`), `outline`, `find`, `click`, `fill`, `press`, `select`, `wait_for`,
-`back`, `forward`, `reload`, `goto`, `look`, `flicker`, and `snuff` as
-JSON-schema tools — one process, no HTTP, no port allocation. `look` returns
-the screenshot as native MCP image content alongside its metadata. Every tool
-still goes through the same socket and daemon. File upload and arbitrary
+`bt mcp` speaks Model Context Protocol over stdio. It exposes the existing
+browser tools plus `locate`, `act`, `forms`, `monitor`, `collect`, `diagnose`, and
+`memory` as JSON-schema tools — one process, no HTTP, no port allocation. `look`
+returns the screenshot as native MCP image content alongside its metadata. Every
+tool still goes through the same socket and daemon. There is no MCP tool to
+approve or reject a request; an agent may request one with `requires_approval`
+and later present an approved `approval_id`. File upload and arbitrary
 JavaScript remain CLI-only.
 
 ## SDKs and the frozen contract
 
 `sdks/python` and `sdks/typescript` are thin typed wrappers over the CLI contract:
 spawn `bt --json`, parse one NDJSON object, and return it. They add no behaviour
-of their own.
+of their own, and gained typed helpers for `locate`, `act`, `forms`, `monitor`,
+`collect`, `diagnose`, `memory`, and approval inspection/decisions.
 
 As of 1.0 the NDJSON schema, the exit-code table, and the verb set are semver-
 guaranteed: fields, `ok` semantics, and exit codes do not change inside a major
-version. New fields may be added.
+version. New fields and verbs may be added. v1.1 adds the verbs and fields above
+without changing any v1.0 meaning.
 
 ## Blocklist
 
@@ -381,8 +551,28 @@ else is `swift build`.
 `bt calibrate` measures what it can from inside the daemon — idle RSS, resident binary
 size, socket mode, blocklist state, and the newest warm page timing — and the client adds
 the command round-trip. Budgets come from [ROADMAP.md](ROADMAP.md#design-constraints).
-Phase 0 reports a miss rather than hiding it: WebKit's own resident frameworks dominate
-the idle-RSS number until the pilot-light work in Phase 2.
+
+Measured on 2026-12-14 with the release build on arm64 macOS (Swift 6.4, WebKit
+22625.2.8.11.9), against a local mock page:
+
+| Metric | Measured | Budget | Result |
+|---|---|---|---|
+| Idle daemon RSS (after WebKit frameworks load, no sessions) | 62–85 MB across runs | ≤ 20 MB | **miss** |
+| Resident `blowtorchd` binary | 3,093,976 bytes (2.95 MiB) | ≤ 8 MB | pass |
+| Cold command round-trip (`ping`/`calibrate`, warm daemon) | 5–67 ms | ≤ 120 ms | pass |
+| Warm page open to first text (after one warm-up) | 54 ms | ≤ 400 ms | pass |
+| First page after daemon start | 155–272 ms | ≤ 400 ms | pass |
+| `read` / `forms` / `locate` round-trip (one warm session) | 0–10 ms | — | — |
+| Daemon RSS with three live sessions | ~110 MB | — | — |
+
+The idle-RSS miss is not caused by v1.1's optional stores and is dominated by
+WebKit's resident frameworks; the reading varies with how much of WebKit and the
+blocklist cache is mapped. Setting `diagnostics_hook` false did not materially
+change page-open time (51–55 ms in both configurations). Per-session RSS cannot
+be isolated because WebKit runs page content in child processes. Monitoring
+defaults to a 500 ms local poll, so it adds no network traffic and no background
+service. Optional stores (`approvals/`, `memory/`) are created lazily and remain
+empty unless used.
 
 ## Tests
 
@@ -390,5 +580,13 @@ the idle-RSS number until the pilot-light work in Phase 2.
 swift test
 cargo test --manifest-path rust/Cargo.toml
 ```
+
+v1.1 adds protocol tests for config, paths, error codes, script variables,
+conditions, and assertions; core tests for semantic matching, ambiguity, form
+summaries, monitor conditions, collection dedupe, approvals, memory, and
+backward-compatible beam decoding; WebKit-backed daemon tests for locate/act,
+forms, secret redaction, monitoring, diagnostics, approvals, memory, and
+collection; and CLI tests for parsing, help, completions, and MCP mappings.
+Current totals: Protocol 26, Core 103, BTCli 40; 0 failures.
 
 `.github/workflows/ci.yml` runs `swift build`, `swift test`, and the Rust tests.

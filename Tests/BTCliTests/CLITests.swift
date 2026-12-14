@@ -139,7 +139,8 @@ final class DocumentationTests: XCTestCase {
             "damper", "ember", "preheat", "spark", "solder", "fume", "nozzle",
             "export-nozzle", "import-nozzle", "cookies", "storage", "headers",
             "flicker", "ash", "quench", "thaw", "gauge", "fetch", "flame",
-            "watch", "run", "mcp",
+            "watch", "run", "mcp", "locate", "act", "forms", "monitor",
+            "collect", "diagnose", "approvals", "memory",
         ]
         for verb in expected {
             XCTAssertNotNil(CommandTable.spec(for: verb), "missing spec for \(verb)")
@@ -197,7 +198,7 @@ final class CLITests: XCTestCase {
             .appendingPathComponent("BTCliTests-\(UUID().uuidString)", isDirectory: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: home) }
         let paths = BlowtorchPaths(root: home)
-        for verb in ["flicker", "ash", "quench", "thaw", "gauge", "fetch", "flame", "watch", "run", "mcp"] {
+        for verb in ["flicker", "ash", "quench", "thaw", "gauge", "fetch", "flame", "watch", "run", "mcp", "locate", "act", "forms", "monitor", "collect", "diagnose", "approvals", "memory"] {
             XCTAssertEqual(CLI.run(arguments: ["help", verb], paths: paths, stdoutIsTTY: false), 0, verb)
         }
     }
@@ -235,9 +236,10 @@ final class MCPTests: XCTestCase {
         XCTAssertEqual(
             names,
             [
-                "ignite", "beam", "outline", "find", "click", "fill", "press",
-                "select", "wait_for", "back", "forward", "reload", "goto",
-                "look", "flicker", "snuff",
+                "ignite", "beam", "outline", "find", "locate", "act", "forms",
+                "monitor", "collect", "diagnose", "memory", "click", "fill",
+                "press", "select", "wait_for", "back", "forward", "reload",
+                "goto", "look", "flicker", "snuff",
             ]
         )
         for tool in tools {
@@ -267,6 +269,17 @@ final class MCPTests: XCTestCase {
             ("goto", ["session": "4f2a", "url": "https://example.com"],
              "goto", ["4f2a", "https://example.com"], [:]),
             ("flicker", ["session": "4f2a", "since": "hash"], "flicker", ["4f2a"], ["since": "hash"]),
+            ("locate", ["session": "4f2a", "role": "button", "name": "Sign in", "fuzzy": true],
+             "locate", ["4f2a"], ["role": "button", "name": "Sign in", "fuzzy": true]),
+            ("act", ["session": "4f2a", "role": "button", "name": "Sign in", "action": "click"],
+             "act", ["4f2a"], ["role": "button", "name": "Sign in", "action": "click"]),
+            ("forms", ["session": "4f2a", "form": "f0"], "forms", ["4f2a"], ["form": "f0"]),
+            ("monitor", ["session": "4f2a", "until_text": "Done", "poll_ms": 100],
+             "monitor", ["4f2a"], ["until_text": "Done", "poll_ms": 100]),
+            ("collect", ["urls": ["https://a.test", "https://b.test"], "concurrency": 2],
+             "collect", ["https://a.test", "https://b.test"], ["concurrency": 2]),
+            ("diagnose", ["session": "4f2a"], "diagnose", ["4f2a"], [:]),
+            ("memory", ["action": "list"], "memory", ["list"], ["all": false]),
         ]
 
         for (name, arguments, verb, expectedArguments, expectedOptions) in cases {

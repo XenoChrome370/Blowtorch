@@ -90,7 +90,8 @@ public final class SessionManager {
         nozzleName: String = "default",
         blue: Bool = false,
         ceilings: TemperCeilings = TemperCeilings(),
-        mockHTML: String? = nil
+        mockHTML: String? = nil,
+        diagnosticsHook: Bool = true
     ) async -> IgniteOutcome {
         let id = Self.newID(existing: sessions.keys)
         let session = TorchSession(
@@ -102,7 +103,8 @@ public final class SessionManager {
             nozzle: nozzle,
             nozzleName: nozzleName,
             blue: blue,
-            ceilings: ceilings
+            ceilings: ceilings,
+            diagnosticsHook: diagnosticsHook
         )
         sessions[id] = session
         order.append(id)

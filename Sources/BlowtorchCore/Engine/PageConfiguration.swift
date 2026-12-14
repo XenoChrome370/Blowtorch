@@ -28,7 +28,8 @@ public enum PageConfiguration {
     public static func makeConfiguration(
         privateBrowsing: Bool,
         nozzle: NozzleIdentity?,
-        blue: Bool
+        blue: Bool,
+        diagnosticsHook: Bool = true
     ) -> WKWebViewConfiguration {
         prepareProcess()
         let config = WKWebViewConfiguration()
@@ -37,6 +38,15 @@ public enum PageConfiguration {
         config.websiteDataStore = dataStore(privateBrowsing: privateBrowsing, nozzle: nozzle, blue: blue)
         applyScheduling(config)
         applyBrowserIdentity(config)
+        if diagnosticsHook {
+            // A small main-frame-only ring buffer for console errors and uncaught
+            // exceptions. Disable with `diagnostics_hook` false to remove it.
+            config.userContentController.addUserScript(WKUserScript(
+                source: PageScript.diagnosticsHook,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            ))
+        }
         config.allowsAirPlayForMediaPlayback = false
         config.upgradeKnownHostsToHTTPS = true
         return config
