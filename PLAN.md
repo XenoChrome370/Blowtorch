@@ -337,3 +337,111 @@ that generated PNG as a standard MCP image content item.
 All Phase 5–8 work is implemented and reachable from a public entry point. The
 only deferred item is signing/notarization (no Developer ID credentials); the
 templated packaging scripts and the Homebrew cask are in `scripts/`.
+
+---
+
+# Plan — Final stabilization (2026-12-14)
+
+## Goal
+
+Restore required CI, report memory measurements without suppressing observed values, and fix only demonstrated lifecycle or resource-retention defects.
+
+## What exists
+
+- The worktree was clean at `6b8bef0`; latest commits are `6b8bef0` and `14a389f`.
+- Both latest CI runs fail in `swift build` while type-checking the long expression in `BeamDocument.semanticHash` at `Sources/BlowtorchCore/Beam/BeamDocument.swift:420–421`; neither reaches tests or Rust.
+- At baseline, `SystemMetrics.residentBytes()` returned `0` on failure and
+  `SnuffMemory.sample()` kept the lower sample and clamped final RSS; both were
+  corrected below.
+- `PageConfiguration` lazily creates the shared process pool when a session is
+  configured; daemon startup now also defers `ContentRuleStore.shared`.
+- Baseline README memory claims and test totals were stale; they now report the
+  release profile, its limitations, and the final verified suite totals.
+
+## Inferred intent
+
+Fix the deterministic Swift compiler failure without reducing coverage; make teardown measurements preserve actual immediate and stabilized readings and expose unavailable samples; investigate daemon startup and session teardown before optimizing WebKit ownership; update claims only with measurements actually collected.
+
+## Work breakdown
+
+- [x] Restore the local Swift CI build — split the complex semantic-hash expression
+      into typed components without changing its hash input or separators.
+      - files: `Sources/BlowtorchCore/Beam/BeamDocument.swift`,
+        `Tests/BlowtorchCoreTests/BeamTests.swift`
+      - check: Xcode debug/release builds and focused semantic-hash test pass.
+- [x] Correct memory sampling — represent failed/invalid reads as unavailable,
+      preserve before/immediate/stabilized measurements and signed deltas, and test
+      increasing, decreasing, missing, and invalid RSS values.
+      - files: `SystemMetrics.swift`, `SessionManager.swift`, callers/rendering,
+        memory sampling tests
+      - check: regression tests pass; no low-water selection or zero fallback.
+- [x] Audit memory attribution and lifecycle — separate daemon RSS from physical
+      footprint, report WebKit/session attribution as unavailable, defer
+      `ContentRuleStore` initialization, and exercise repeated mocked-session teardown.
+      - files: daemon/session metrics and lifecycle sources and tests
+      - check: local lifecycle profile recorded with attribution limits; 20 MB target
+        remains unmet and is not represented as achieved.
+- [x] Run supported package and SDK checks — Swift, Rust, Python package validation,
+      TypeScript build, and packaging preflight.
+      - files: CI workflow and SDK metadata/lockfile
+      - check: results recorded below; signing/notarization not attempted.
+- [x] Correct stabilization documentation — update test totals and memory/CI claims
+      to match verified evidence.
+      - files: `README.md`, `ROADMAP.md`
+      - check: figures state build type, environment, scope, and attribution limits.
+- [ ] Verify hosted CI on the final revision — unavailable until the branch is pushed.
+      - files: none
+      - check: required GitHub Actions jobs run on the final commit; pushing is not
+        authorized by the user.
+- [x] Final verification — re-run the final local checks, review diff/status, and
+      remove only generated artifacts from this work.
+      - files: all changed files
+      - check: local checks pass; no commit, push, or publication.
+
+## Validation
+
+- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build` — passed.
+- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test` — passed:
+  Protocol 26, Core 122, BTCli 43; 191 total, 0 failures.
+- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --filter BeamDocumentTests`
+  — passed, 9 tests, including the semantic-hash regression.
+- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --filter DocumentationTests`
+  — passed, 4 tests.
+- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build -c release`
+  — passed; release daemon binary 3,139,624 bytes, CLI binary 902,736 bytes.
+- `cargo test --locked --manifest-path rust/Cargo.toml` — passed, 41 tests.
+- `python3 -m compileall -q sdks/python/blowtorch` — passed.
+- Python wheel build — passed in a temporary venv after the global Python environment
+  was found to lack setuptools; CI explicitly installs setuptools.
+- `npm --prefix sdks/typescript ci --ignore-scripts` and `npm --prefix sdks/typescript run build` — passed.
+- No standalone Python or TypeScript SDK unit-test script exists; CI runs the
+  available Python compile/wheel checks and TypeScript build.
+- `bash -n` on packaging/maintenance scripts — passed; signing/notarization not attempted.
+- Local mock-page release profile — fresh idle across runs 57.52–57.69 MiB RSS /
+  8.50–8.69 MiB footprint; initial idle 57.62–57.94 MiB / 8.58–8.91 MiB.
+  Final run: one session 86.75 MiB / 20.99 MiB; three sessions
+  88.06 MiB / 21.38 MiB; after snuff all 88.08 MiB / 21.25 MiB, with 87.91 MiB /
+  21.06 MiB after 10 seconds. Both RSS and footprint stabilization status were
+  stable; WebKit child attribution unavailable. Two other runs showed one-session
+  RSS/footprint ranges of 86.50–107.41 / 20.78–41.81 MiB.
+- Idle `vmmap` snapshot — 8.66 MiB physical footprint; resident mappings include
+  JavaScriptCore 29.4 MiB, WebKit 18.1 MiB, and WebCore 43.2 MiB. Shared pages
+  overlap and must not be added as unique physical memory.
+- Release checks — `blowtorchd` 3,139,624 bytes; first mock navigation to text
+  286 ms; five warm calibration round-trips 1–2 ms, with one first-command
+  sample at 168 ms; absent-daemon first-command samples 120–810 ms.
+- CI daemon smoke command (`bt assay`, then `bt down`) — passed; socket 0600,
+  configuration valid, blocklist ready, WebKit detected.
+- `git diff --check` — passed; generated node modules, Python build metadata,
+  bytecode, and profiling fixtures removed. `package-lock.json` retained for CI.
+- Latest known hosted Actions failures were on the pre-fix revision at `swift build`;
+  final branch status must be refreshed after an authorized push.
+
+## Risks / open questions
+
+- The local default developer directory is Command Line Tools, which cannot resolve XCTest; Xcode is installed and will be selected explicitly for Swift tests.
+- macOS WebKit child-process attribution and shared-memory accounting may not be reliable from the daemon; report missing/ambiguous attribution rather than infer zero or sum RSS as physical memory.
+- The 20 MB idle RSS objective remains unmet. The current profile does not separate
+  application-controlled overhead from mapped framework memory.
+- A GitHub Actions run for this branch requires a push, which is not authorized;
+  local green checks cannot establish remote CI success.

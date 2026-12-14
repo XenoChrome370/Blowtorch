@@ -34,3 +34,22 @@ jobs:
 
       - name: Rust compiler tests
         run: cargo test --locked --manifest-path rust/Cargo.toml
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python SDK checks
+        run: |
+          python -m pip install --disable-pip-version-check setuptools
+          python -m compileall -q sdks/python/blowtorch
+          python -m pip wheel --no-deps --no-build-isolation sdks/python --wheel-dir "$RUNNER_TEMP/python-sdk"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: TypeScript SDK build
+        run: |
+          npm ci --ignore-scripts --prefix sdks/typescript
+          npm --prefix sdks/typescript run build

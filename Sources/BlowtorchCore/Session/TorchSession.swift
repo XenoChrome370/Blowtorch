@@ -806,14 +806,15 @@ public final class TorchSession: NSObject {
     }
 
     public var summary: JSONObject {
-        let rss = SystemMetrics.residentBytes()
-        return [
+        let fields: JSONObject = [
             "id": .string(id),
             "url": .string((webView.url ?? currentURL)?.absoluteString ?? ""),
             "title": .string(title),
             "age_seconds": .double(max(0, Date().timeIntervalSince(createdAt))),
             "last_action_seconds_ago": .double(max(0, Date().timeIntervalSince(lastActionAt))),
-            "rss_bytes": .int(rss),
+            "rss_bytes": .null,
+            "physical_footprint_bytes": .null,
+            "rss_measurement_scope": .string("per-session attribution unavailable"),
             "private": .bool(privateBrowsing),
             "nozzle": .string(nozzleName),
             "blue": .bool(blue),
@@ -821,6 +822,7 @@ public final class TorchSession: NSObject {
             "last_action_block": lastActionBlock.map(JSONValue.string) ?? .null,
             "ceilings": .object(ceilings.jsonObject),
         ]
+        return fields
     }
 
     // MARK: - Navigation completion

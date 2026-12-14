@@ -74,11 +74,11 @@ public enum Temper {
     /// the most concrete resource is reported first.
     public static func breach(
         _ ceilings: TemperCeilings,
-        rssBytes: Int,
+        rssBytes: Int?,
         cpuPercent: Double,
         wallSeconds: Double
     ) -> TemperBreach? {
-        if let rss = ceilings.rssBytes, rssBytes > rss {
+        if let rss = ceilings.rssBytes, let rssBytes, rssBytes > rss {
             return TemperBreach(metric: "rss", value: Double(rssBytes), ceiling: Double(rss))
         }
         if let cpu = ceilings.cpuPercent, cpuPercent > cpu {

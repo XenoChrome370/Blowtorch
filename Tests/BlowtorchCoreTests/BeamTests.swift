@@ -31,6 +31,18 @@ final class BeamDocumentTests: XCTestCase {
         XCTAssertEqual(document().contentHash, doc.contentHash)
     }
 
+    func testSemanticHashIncludesInteractiveState() {
+        let unchecked = BeamDocument.assemble([
+            RawNode(key: "checkbox", role: "checkbox", text: "", name: "Agree", checked: false),
+        ])
+        let checked = BeamDocument.assemble([
+            RawNode(key: "checkbox", role: "checkbox", text: "", name: "Agree", checked: true),
+        ])
+
+        XCTAssertEqual(unchecked.contentHash, checked.contentHash)
+        XCTAssertNotEqual(unchecked.semanticHash, checked.semanticHash)
+    }
+
     func testWindowTruncatesAndCursorResumes() throws {
         let doc = document()
         let first = try doc.window(cursor: nil, maxBlocks: 2)

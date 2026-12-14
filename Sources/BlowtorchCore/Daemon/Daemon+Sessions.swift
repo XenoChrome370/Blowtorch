@@ -119,8 +119,8 @@ extension Daemon {
                     "session": .string(outcome.sessionID),
                     "url": .string(outcome.url),
                     "reason": .string("failure"),
-                    "rss_before": .int(torn.rssBefore),
-                    "rss_after": .int(torn.rssAfter),
+                    "rss_before": ProcessMemoryReading.jsonValue(torn.rssBefore),
+                    "rss_after": ProcessMemoryReading.jsonValue(torn.rssAfter),
                 ])
                 log.info("tore down failed ignite \(outcome.sessionID)")
             }
@@ -172,14 +172,14 @@ extension Daemon {
             if dry {
                 // Nothing is torn down, so both samples describe the same idle
                 // process; report one reading rather than implying a delta.
-                let rss = SystemMetrics.residentBytes()
-                return Wire.success([
+                let reading = SystemMetrics.memoryReading()
+                var fields = SnuffSample.immediate(before: reading, after: reading).jsonFields
+                fields.merge([
                     "applied": .bool(false),
                     "snuffed": .array(sessions.sessionIDs().map(JSONValue.string)),
-                    "rss_before": .int(rss),
-                    "rss_after": .int(rss),
                     "pages_surviving": .int(sessions.count),
-                ])
+                ]) { _, new in new }
+                return Wire.success(fields)
             }
             if !confirmed {
                 return Wire.failure(
@@ -206,15 +206,15 @@ extension Daemon {
                     hint: "bt ps"
                 )
             }
-            let rss = SystemMetrics.residentBytes()
-            return Wire.success([
+            let reading = SystemMetrics.memoryReading()
+            var fields = SnuffSample.immediate(before: reading, after: reading).jsonFields
+            fields.merge([
                 "applied": .bool(false),
                 "session": .string(id),
                 "snuffed": .array([.string(id)]),
-                "rss_before": .int(rss),
-                "rss_after": .int(rss),
                 "pages_surviving": .int(sessions.count),
-            ])
+            ]) { _, new in new }
+            return Wire.success(fields)
         }
         guard let outcome = await sessions.snuffSettled(id: id) else {
             return Wire.failure(.notFound, message: "no session \(id)", hint: "bt ps")
@@ -227,10 +227,11 @@ extension Daemon {
     }
 
     func listSessions() -> JSONObject {
-        Wire.success([
+        var fields = SystemMetrics.memoryReading().jsonFields
+        fields.merge([
             "sessions": .array(sessions.summaries().map(JSONValue.object)),
             "count": .int(sessions.count),
-            "rss_bytes": .int(SystemMetrics.residentBytes()),
-        ])
+        ]) { _, new in new }
+        return Wire.success(fields)
     }
 }

@@ -25,7 +25,7 @@ public final class Daemon {
     let paths: BlowtorchPaths
     let log: TorchLog
     let configStore: ConfigStore
-    let contentRules = ContentRuleStore.shared
+    lazy var contentRules = ContentRuleStore.shared
     let sessions = SessionManager()
     let ember: EmberStore
     let nozzles: NozzleStore
@@ -276,6 +276,13 @@ public final class Daemon {
 
         let wall = Date().timeIntervalSince(started)
         let rss = SystemMetrics.residentBytes()
+        if session.ceilings.rssBytes != nil, rss == nil {
+            return Wire.failure(
+                .internalError,
+                message: "cannot enforce the RSS ceiling because daemon RSS is unavailable",
+                fields: ["session": .string(sessionID), "rss_bytes": .null]
+            )
+        }
         let cpu = CPUTime.percent(since: cpuStart, wall: wall)
         guard let breach = Temper.breach(
             session.ceilings,
