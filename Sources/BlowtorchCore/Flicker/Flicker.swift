@@ -76,21 +76,33 @@ public enum Flicker {
         var unchanged = 0
 
         func signature(_ block: BeamBlock) -> String {
-            [
-                block.role,
-                block.text,
-                block.name,
-                block.href ?? "",
-                block.value ?? "",
-                block.options.joined(separator: "\u{1F}"),
-                block.required.map { "r\($0)" } ?? "",
-                block.disabled.map { "d\($0)" } ?? "",
-                block.checked.map { "c\($0)" } ?? "",
-                block.selected.map { "s\($0)" } ?? "",
-                block.expanded.map { "e\($0)" } ?? "",
-                block.pressed.map { "p\($0)" } ?? "",
-                block.validity ?? "",
-            ].joined(separator: "\u{1E}")
+            let href = block.href ?? ""
+            let value = block.value ?? ""
+            let options = block.options.joined(separator: "\u{1F}")
+            let required = block.required.map { required in "r\(required)" } ?? ""
+            let disabled = block.disabled.map { disabled in "d\(disabled)" } ?? ""
+            let checked = block.checked.map { checked in "c\(checked)" } ?? ""
+            let selected = block.selected.map { selected in "s\(selected)" } ?? ""
+            let expanded = block.expanded.map { expanded in "e\(expanded)" } ?? ""
+            let pressed = block.pressed.map { pressed in "p\(pressed)" } ?? ""
+            let validity = block.validity ?? ""
+
+            var parts: [String] = []
+            parts.reserveCapacity(13)
+            parts.append(block.role)
+            parts.append(block.text)
+            parts.append(block.name)
+            parts.append(href)
+            parts.append(value)
+            parts.append(options)
+            parts.append(required)
+            parts.append(disabled)
+            parts.append(checked)
+            parts.append(selected)
+            parts.append(expanded)
+            parts.append(pressed)
+            parts.append(validity)
+            return parts.joined(separator: "\u{1E}")
         }
 
         let oldSignatures = old.map(signature)

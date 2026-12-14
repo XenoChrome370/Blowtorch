@@ -17,6 +17,9 @@ jobs:
       - name: Show toolchain
         run: |
           swift --version
+          xcodebuild -version
+          xcrun --show-sdk-platform-path
+          xcrun --show-sdk-version
           cargo --version
 
       - name: Swift build
@@ -53,3 +56,6 @@ jobs:
         run: |
           npm ci --ignore-scripts --prefix sdks/typescript
           npm --prefix sdks/typescript run build
+
+      - name: Packaging script syntax
+        run: bash -n scripts/*.sh
