@@ -26,7 +26,7 @@ final class LifecycleRegressionTests: DaemonTestCase {
         let daemon = try makeDaemon()
         let response = await daemon.dispatch(Wire.request(
             "read",
-            arguments: ["http://127.0.0.1:1/unreachable"],
+            arguments: ["https://unreachable.invalid/unreachable"],
             options: ["ignore_robots": .bool(true)]
         ))
 

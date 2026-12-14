@@ -58,6 +58,35 @@ final class FlickerTests: XCTestCase {
         XCTAssertEqual(changes.unchanged, 2)
     }
 
+    func testSemanticStateChangesAreNotTreatedAsUnchanged() {
+        let old = BeamBlock(
+            id: "b1",
+            key: "b1",
+            role: "checkbox",
+            text: "Accept",
+            name: "Accept",
+            required: false,
+            disabled: false,
+            checked: false,
+            selected: false,
+            expanded: false,
+            pressed: false,
+            validity: "valid"
+        )
+        var new = old
+        new.required = true
+        new.disabled = true
+        new.checked = true
+        new.selected = true
+        new.expanded = true
+        new.pressed = true
+        new.validity = "invalid"
+
+        let changes = Flicker.diff(old: [old], new: [new])
+        XCTAssertEqual(changes.changed, 1)
+        XCTAssertTrue(changes.changes.contains { $0.op == "~" })
+    }
+
     func testValidatorsReadCaseInsensitively() {
         let validators = HttpValidators(headers: ["ETag": "\"abc\"", "Last-Modified": "Mon"])
         XCTAssertEqual(validators.etag, "\"abc\"")

@@ -445,3 +445,119 @@ Fix the deterministic Swift compiler failure without reducing coverage; make tea
   application-controlled overhead from mapped framework memory.
 - A GitHub Actions run for this branch requires a push, which is not authorized;
   local green checks cannot establish remote CI success.
+
+## Final stabilization progress (2026-12-14)
+
+- [x] Correct the Swift 6.3 compiler failure — split `Flicker.signature` into
+      explicitly typed intermediate values and a `parts` array.
+      - files: `Sources/BlowtorchCore/Flicker/Flicker.swift`
+      - check: focused `FlickerTests` passes and the full Swift suite passes locally.
+- [x] Add a signature-state regression
+      - files: `Tests/BlowtorchCoreTests/Phase5Tests.swift`
+      - check: required, disabled, checked, selected, expanded, pressed, and validity
+        changes remain change-detected.
+- [x] Strengthen CI diagnostics and packaging coverage
+      - files: `.github/workflows/ci.yml`
+      - check: workflow now prints macOS/Xcode/SDK/toolchain versions and syntax-checks
+        packaging scripts. Swift, SDK, Rust, smoke, and build steps remain separate.
+- [x] Complete local component validation
+      - Swift build and 192 Swift tests pass locally: Protocol 26, Core 123, CLI 43.
+      - Rust: 41 tests pass.
+      - Python SDK: compile and isolated wheel build pass.
+      - TypeScript SDK: `npm ci` and `tsc` build pass.
+      - Bundle packaging: ad-hoc `.app` and CLI bundle build pass.
+- [x] Complete repeated cold-start memory trials
+      - files: `README.md`
+      - check: fresh mean 57.67 MiB RSS / 8.67 MiB footprint; one-session mean
+        86.91 MiB / 20.50 MiB; two-second post-`snuff --all` mean
+        88.21 MiB / 20.80 MiB. The 20 MiB target remains unmet.
+- [x] Hosted CI on the pushed stabilization SHA
+      - check: commit `eeefcdc475a0a907c70df35ed3a93be828e84189` completed
+        GitHub Actions run 49206725808 successfully:
+        https://github.com/XenoChrome370/Blowtorch/actions/runs/49206725808
+
+---
+
+# Plan — Complete final CI and memory stabilization (2026-12-14)
+
+## Goal
+
+Fix the hosted CI failure, prove the pushed revision is green, classify post-session
+memory retention without overstating it, and document reproducible measurements.
+
+## What exists
+
+- Committed baseline: `273c984` merges stabilization commit `cbeb49d`.
+- Hosted run `49205295786` fails in the `Swift build` step on macOS 26 / Swift 6.3.3.
+- The exact compiler failure is in `Flicker.signature`: the optional- and
+  interpolation-heavy array expression at `Sources/BlowtorchCore/Flicker/Flicker.swift:86`
+  exceeds Swift 6.3.3's type-checking budget.
+- Local environment currently reports macOS 27.2.1 and Swift 6.4.2 with the Command
+  Line Tools default; the repository also has Xcode for selected test builds.
+- Existing post-session measurements are process-wide: RSS and physical footprint
+  remain elevated after `snuff --all`, but no session-attributed leak measurement is
+  established.
+- Session teardown, idle-damper, and memory-sampling code already exists and is
+  covered by tests.
+
+## Inferred intent
+
+The hosted failure is deterministic source/type-checker behavior, not a runner
+dependency or missing framework. Split the Flicker signature construction into
+explicitly typed string components and retain the exact same token separators and
+optional-state encoding. Add a regression test that constructs all BeamBlock optional
+fields and verifies stable signatures. Then review the complete workflow and all
+other CI/packaging surfaces, push only after local verification, and wait for hosted
+CI on the actual pushed SHA.
+
+## Work breakdown
+
+- [ ] Fix Swift 6.3 type-checking failure
+      - files: `Sources/BlowtorchCore/Flicker/Flicker.swift`,
+        `Tests/BlowtorchCoreTests/Phase5Tests.swift`
+      - check: clean debug build passes with a Swift 6.3-compatible expression shape
+        and signature content is unchanged.
+- [ ] Run Swift and lifecycle verification
+      - files: `Sources/BlowtorchCore/**`, `Tests/**`
+      - check: all Swift build/tests pass; snuff lifecycle and memory regressions pass.
+- [ ] Audit and run Rust/Python/TypeScript/packaging checks
+      - files: `.github/workflows/ci.yml`, `rust/**`, `sdks/**`, `scripts/**`
+      - check: cargo tests, Python compile/wheel, TypeScript build, shell syntax,
+        and bundle/package preflight pass or required credentials are explicitly deferred.
+- [ ] Complete memory investigation
+      - files: lifecycle and metrics sources/tests; `README.md`; `PLAN.md`
+      - check: multiple cold trials distinguish RSS, footprint, retained mappings,
+        reclaim timing, and framework/system/cache attribution; no cache purge used.
+- [ ] Update reproducible documentation
+      - files: `README.md`, `PLAN.md`
+      - check: unmet targets remain unmet; hosted run URL and pushed SHA are recorded
+        only after success.
+- [ ] Push final revision and verify hosted CI
+      - files: git only
+      - check: GitHub Actions run associated with the final pushed commit is green.
+
+## Validation
+
+- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build`
+- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test`
+- `cargo test --locked --manifest-path rust/Cargo.toml`
+- `python3 -m compileall -q sdks/python/blowtorch`
+- Python SDK wheel build in an isolated environment
+- `npm ci --ignore-scripts --prefix sdks/typescript`
+- `npm --prefix sdks/typescript run build`
+- `bash -n scripts/*.sh`
+- Packaging/bundle preflight for existing scripts
+- Clean-checkout Swift build reproduction
+- Multiple cold-start daemon memory trials plus `snuff --all` and extended idle samples
+
+## Risks / open questions
+
+- Hosted Swift/Xcode/SDK versions must be recorded from the complete run log, not
+  inferred from `macos-latest`.
+- The local Swift 6.4 compiler may not reproduce the Swift 6.3 type-check failure;
+  the source fix must remove the expensive expression independently of a local repro.
+- RSS and physical footprint are process-wide under macOS and do not prove a leak or
+  a session-attributed allocation.
+- Elevated resident framework mappings may be reclaimable, cached, shared, or
+  framework-owned; `vmmap` and teardown timing must not be interpreted as purgeable
+  application memory.
