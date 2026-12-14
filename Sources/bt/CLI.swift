@@ -700,7 +700,7 @@ public enum CLI {
                 checks.append(.object([
                     "name": .string("cold_command"),
                     "pass": .bool(latency <= 120),
-                    "detail": .string("command round-trip with a warm daemon"),
+                    "detail": .string("command round-trip; includes daemon startup if absent"),
                     "value": .int(latency),
                     "budget": .int(120),
                 ]))
@@ -1158,14 +1158,13 @@ public enum CLI {
             return lines.joined(separator: "\n")
         }
         if let sessions = object["sessions"]?.arrayValue {
-            if sessions.isEmpty { return "no sessions" }
-            var lines = ["ID    AGE     LAST    RSS      TITLE — URL"]
+            var lines = [sessions.isEmpty ? "no sessions" : "ID    AGE     LAST    SESSION RSS    TITLE — URL"]
             for item in sessions {
                 guard let session = item.objectValue else { continue }
                 let id = session["id"]?.stringValue ?? "?"
                 let age = formatSeconds(session["age_seconds"]?.doubleValue ?? 0)
                 let last = formatSeconds(session["last_action_seconds_ago"]?.doubleValue ?? 0)
-                let rss = formatBytes(session["rss_bytes"]?.intValue ?? 0)
+                let rss = session["rss_bytes"]?.intValue.map(formatBytes) ?? "n/a"
                 let url = session["url"]?.stringValue ?? ""
                 let title = session["title"]?.stringValue ?? ""
                 let display = title.isEmpty ? url : "\(title) — \(url)"
@@ -1176,6 +1175,13 @@ public enum CLI {
                         + "\(rss.padding(toLength: 8, withPad: " ", startingAt: 0)) "
                         + display
                 )
+            }
+            if let rss = object["rss_bytes"]?.intValue {
+                let footprint = object["physical_footprint_bytes"]?.intValue
+                    .map(formatBytes) ?? "unavailable"
+                lines.append("daemon RSS \(formatBytes(rss)); physical footprint \(footprint)")
+            } else {
+                lines.append("daemon memory measurement unavailable")
             }
             return lines.joined(separator: "\n")
         }
@@ -1214,8 +1220,23 @@ public enum CLI {
             } else {
                 lines.append("session \(session)")
                 if let before = object["rss_before"]?.intValue, let after = object["rss_after"]?.intValue {
-                    lines.append("  rss \(formatBytes(before)) -> \(formatBytes(after)), \(object["pages_surviving"]?.intValue ?? 0) surviving")
+                    let stability = object["rss_stability"]?.stringValue ?? "unknown"
+                    lines.append("  daemon RSS \(formatBytes(before)) -> \(formatBytes(after)) (\(stability))")
+                    if let change = object["rss_net_change_bytes"]?.intValue {
+                        let direction = change > 0 ? "+" : ""
+                        lines.append("  process RSS change \(direction)\(change) bytes")
+                    }
+                    if let footprintBefore = object["physical_footprint_before_bytes"]?.intValue,
+                       let footprintAfter = object["physical_footprint_after_bytes"]?.intValue
+                    {
+                        let footprintStability =
+                            object["physical_footprint_stability"]?.stringValue ?? "unknown"
+                        lines.append("  daemon physical footprint \(formatBytes(footprintBefore)) -> \(formatBytes(footprintAfter)) (\(footprintStability))")
+                    }
+                } else {
+                    lines.append("  daemon RSS unavailable (\(object["rss_stability"]?.stringValue ?? "unknown"))")
                 }
+                lines.append("  \(object["pages_surviving"]?.intValue ?? 0) session(s) surviving")
             }
             return lines.joined(separator: "\n")
         }

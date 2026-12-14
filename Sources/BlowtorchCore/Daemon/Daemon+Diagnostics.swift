@@ -49,15 +49,16 @@ extension Daemon {
 
         let healthy = checks.allSatisfy { $0["pass"]?.boolValue ?? false }
 
+        var daemonMemory = SystemMetrics.memoryReading().jsonFields
+        daemonMemory.merge([
+            "state": .string("running"),
+            "pid": .int(Int(getpid())),
+            "uptime_seconds": .double(max(0, Date().timeIntervalSince(startedAt))),
+            "version": .string(BlowtorchVersion.current),
+        ]) { _, new in new }
         var report: JSONObject = [
             "healthy": .bool(healthy),
-            "daemon": .object([
-                "state": .string("running"),
-                "pid": .int(Int(getpid())),
-                "uptime_seconds": .double(max(0, Date().timeIntervalSince(startedAt))),
-                "rss_bytes": .int(SystemMetrics.residentBytes()),
-                "version": .string(BlowtorchVersion.current),
-            ]),
+            "daemon": .object(daemonMemory),
             "socket": .object(socket),
             "engine": .object(["webkit": .string(engine)]),
             "blocklist": .object([
@@ -92,7 +93,8 @@ extension Daemon {
 
     func calibrate() async -> JSONObject {
         await contentRules.prepare(blockAds: configStore.config.blockAds)
-        let idleRSS = SystemMetrics.residentBytes()
+        let memoryReading = SystemMetrics.memoryReading()
+        let idleRSS = memoryReading.rssBytes
         let resident = SystemMetrics.executableSizeBytes()
         let socket = socketFacts()
 
@@ -112,12 +114,13 @@ extension Daemon {
             value: .string(contentRules.state.rawValue)
         ))
 
-        var measured: JSONObject = [
-            "idle_rss_bytes": .int(idleRSS),
+        var measured = memoryReading.jsonFields
+        measured.merge([
+            "idle_rss_bytes": ProcessMemoryReading.jsonValue(idleRSS),
             "resident_bytes": .int(resident),
             "socket_permissions": socket["permissions"] ?? .null,
             "blocklist": .string(contentRules.state.rawValue),
-        ]
+        ]) { _, new in new }
         if let warm = sessions.newestTextMs {
             measured["warm_open_ms"] = .int(warm)
             checks.append(check(
@@ -140,16 +143,16 @@ extension Daemon {
     /// A size measurement that came back as zero means the reading failed, not
     /// that the value fits every budget. Report that as a failed check with a
     /// hint instead of letting it pass vacuously.
-    func idleRssCheck(_ idleRSS: Int) -> JSONObject {
+    func idleRssCheck(_ idleRSS: Int?) -> JSONObject {
         let budget = 20 * 1024 * 1024
-        let measured = idleRSS > 0
+        let pass = idleRSS.map { $0 <= budget } ?? false
         return check(
             name: "idle_rss",
-            pass: measured && idleRSS <= budget,
-            detail: measured
+            pass: pass,
+            detail: idleRSS != nil
                 ? "idle daemon RSS must stay under 20 MB"
-                : "could not measure the daemon's RSS (got 0 bytes)",
-            value: .int(idleRSS),
+                : "could not measure the daemon's RSS",
+            value: ProcessMemoryReading.jsonValue(idleRSS),
             budget: .int(budget)
         )
     }

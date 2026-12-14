@@ -37,6 +37,33 @@ final class LifecycleRegressionTests: DaemonTestCase {
         )
         XCTAssertEqual(daemon.sessions.count, 0, "a failed URL read left a dead session behind")
     }
+
+    func testRepeatedMockedSessionTeardownLeavesNoSessionReferences() async throws {
+        let daemon = try makeDaemon()
+        let fixture = FileManager.default.temporaryDirectory
+            .appendingPathComponent("BlowtorchLifecycle-\(UUID().uuidString).html")
+        try fixtureHTML.write(to: fixture, atomically: true, encoding: .utf8)
+        addTeardownBlock { try? FileManager.default.removeItem(at: fixture) }
+
+        for _ in 0..<3 {
+            let ignite = await daemon.dispatch(Wire.request(
+                "ignite",
+                arguments: ["https://fixture.test/repeated"],
+                options: mockOptions(fixture: fixture)
+            ))
+            XCTAssertEqual(ignite["ok"]?.boolValue, true, "ignite failed: \(ignite)")
+            let id = try XCTUnwrap(ignite["session"]?.stringValue)
+            let session = try XCTUnwrap(daemon.sessions.session(id: id))
+            XCTAssertEqual(session.summary["rss_bytes"], .null)
+            XCTAssertEqual(session.summary["physical_footprint_bytes"], .null)
+
+            let snuff = await daemon.dispatch(Wire.request("snuff", arguments: [id]))
+
+            XCTAssertEqual(snuff["ok"]?.boolValue, true, "snuff failed: \(snuff)")
+            XCTAssertEqual(snuff["pages_surviving"]?.intValue, 0)
+            XCTAssertEqual(daemon.sessions.count, 0)
+        }
+    }
 }
 
 @MainActor

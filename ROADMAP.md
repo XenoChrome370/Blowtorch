@@ -149,9 +149,13 @@ daemon that can be talked to.
 - **Ignite** / **Snuff** — session lifecycle. `bt ignite <url>` returns a session id, title,
   final URL, status code and a coarse phase timing, plus the beam's `total_blocks`,
   `truncated`, and `source` (`network` for a fetch, `mock` for `--mock`). `bt snuff <id>`
-  tears the session down and reports what it freed (`rss_before`, `rss_after`,
-  `pages_surviving`).
-- **Sessions list** — `bt ps` prints live sessions, age, last action, and RSS.
+  tears the session down and reports daemon RSS and physical-footprint samples before,
+  immediately after, and after a stabilization window, along with signed changes and
+  `pages_surviving`. These process-wide samples do not establish session-attributed
+  reclamation.
+- **Sessions list** — `bt ps` prints live sessions, age, and last action. Per-session
+  RSS and physical footprint are unavailable because WebKit work is not attributable
+  to individual sessions.
 - **Daemon control** — `bt up`, `bt down`, `bt restart`, `bt ping`, and `bt logs
   [--follow]`. The CLI still auto-starts the daemon, but an agent running a fleet wants
   to own the lifecycle explicitly.
@@ -296,8 +300,8 @@ trust to be quiet.
 > freezes a session to `quenched/` and `thaw` restores it; refractory adds a
 > global queue, per-host spacing, `robots.txt`, and a download deny; `gauge`
 > reports the thermal state; `flue` blocks sub-resources and mocks the main
-> document; and `fetch` is the recorded download exception. RSS/CPU are
-> process-wide because WebKit isolates pages in child processes.
+> document; and `fetch` is the recorded download exception. RSS and CPU limits
+> apply to the daemon process; WebKit child-process attribution is unavailable.
 
 A torch that will not be aimed by a hundred parallel agents needs a governor, not an
 outage.
@@ -313,8 +317,10 @@ outage.
   rate limit, `robots.txt` honoured by default (`--ignore-robots` for a session the
   operator owns), and a hard deny on downloading executables and archives unless
   `--allow-download` names an extension.
-- **Gauge** — `bt gauge` prints the thermal state: sessions, queue depth, RSS by session,
-  ember bytes, and what temper would refuse right now.
+- **Gauge** — `bt gauge` prints the thermal state: sessions, queue depth, daemon RSS and
+  physical footprint, ember bytes, and what temper would refuse right now. WebKit child
+  RSS, aggregate browser physical memory, and per-session attribution remain unavailable
+  and are reported as such rather than inferred as zero.
 - **Flue** — per-session request control, the damper on individual requests: `--block
   <pattern>`, `--mock <pattern> <file>`, and `--header Name: value`. Fixtures make an
   agent's test reproducible and keep a page from reaching a host the session never

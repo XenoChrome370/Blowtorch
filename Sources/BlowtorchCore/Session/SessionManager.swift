@@ -3,23 +3,124 @@ import Darwin
 import Foundation
 
 public struct SnuffSample: Equatable, Sendable {
-    public var before: Int
-    public var after: Int
+    public enum Stability: String, Sendable {
+        case stable
+        case unstable
+        case unavailable
+        case notSampled = "not_sampled"
+    }
 
-    public init(before: Int, after: Int) {
+    public let before: ProcessMemoryReading
+    public let immediatelyAfter: ProcessMemoryReading
+    public let after: ProcessMemoryReading
+    public let readings: [ProcessMemoryReading]
+    public let rssStability: Stability
+    public let physicalFootprintStability: Stability
+
+    public init(
+        before: ProcessMemoryReading,
+        immediatelyAfter: ProcessMemoryReading,
+        after: ProcessMemoryReading,
+        readings: [ProcessMemoryReading],
+        rssStability: Stability,
+        physicalFootprintStability: Stability
+    ) {
         self.before = before
+        self.immediatelyAfter = immediatelyAfter
         self.after = after
+        self.readings = readings
+        self.rssStability = rssStability
+        self.physicalFootprintStability = physicalFootprintStability
+    }
+
+    public static func immediate(
+        before: ProcessMemoryReading,
+        after: ProcessMemoryReading
+    ) -> SnuffSample {
+        SnuffSample(
+            before: before,
+            immediatelyAfter: after,
+            after: after,
+            readings: [before, after],
+            rssStability: .notSampled,
+            physicalFootprintStability: .notSampled
+        )
+    }
+
+    public var jsonFields: JSONObject {
+        var fields = after.jsonFields
+        fields.merge([
+            "rss_before": ProcessMemoryReading.jsonValue(before.rssBytes),
+            "rss_immediately_after": ProcessMemoryReading.jsonValue(immediatelyAfter.rssBytes),
+            "rss_after": ProcessMemoryReading.jsonValue(after.rssBytes),
+            "rss_net_change_bytes": netChange(before.rssBytes, after.rssBytes),
+            "rss_still_resident_bytes": ProcessMemoryReading.jsonValue(after.rssBytes),
+            "rss_reclamation_attributable_to_session": .bool(false),
+            "rss_stability": .string(rssStability.rawValue),
+            "rss_samples_bytes": .array(readings.map {
+                ProcessMemoryReading.jsonValue($0.rssBytes)
+            }),
+            "physical_footprint_before_bytes": ProcessMemoryReading.jsonValue(
+                before.physicalFootprintBytes
+            ),
+            "physical_footprint_immediately_after_bytes": ProcessMemoryReading.jsonValue(
+                immediatelyAfter.physicalFootprintBytes
+            ),
+            "physical_footprint_after_bytes": ProcessMemoryReading.jsonValue(
+                after.physicalFootprintBytes
+            ),
+            "physical_footprint_net_change_bytes": netChange(
+                before.physicalFootprintBytes,
+                after.physicalFootprintBytes
+            ),
+            "physical_footprint_still_resident_bytes": ProcessMemoryReading.jsonValue(
+                after.physicalFootprintBytes
+            ),
+            "physical_footprint_reclamation_attributable_to_session": .bool(false),
+            "physical_footprint_stability": .string(physicalFootprintStability.rawValue),
+            "physical_footprint_samples_bytes": .array(readings.map {
+                ProcessMemoryReading.jsonValue($0.physicalFootprintBytes)
+            }),
+            "daemon_rss_before_bytes": ProcessMemoryReading.jsonValue(before.rssBytes),
+            "daemon_rss_immediately_after_bytes": ProcessMemoryReading.jsonValue(
+                immediatelyAfter.rssBytes
+            ),
+            "daemon_rss_after_bytes": ProcessMemoryReading.jsonValue(after.rssBytes),
+            "daemon_rss_net_change_bytes": netChange(before.rssBytes, after.rssBytes),
+            "daemon_physical_footprint_before_bytes": ProcessMemoryReading.jsonValue(
+                before.physicalFootprintBytes
+            ),
+            "daemon_physical_footprint_immediately_after_bytes": ProcessMemoryReading.jsonValue(
+                immediatelyAfter.physicalFootprintBytes
+            ),
+            "daemon_physical_footprint_after_bytes": ProcessMemoryReading.jsonValue(
+                after.physicalFootprintBytes
+            ),
+            "daemon_physical_footprint_net_change_bytes": netChange(
+                before.physicalFootprintBytes,
+                after.physicalFootprintBytes
+            ),
+        ]) { _, new in new }
+        return fields
+    }
+
+    private func netChange(_ before: Int?, _ after: Int?) -> JSONValue {
+        guard let before, let after else { return .null }
+        return .int(after - before)
     }
 }
 
 /// Samples RSS around a teardown so the before/after pair describes an actual
-/// change. The settle lets WebKit's child processes exit before the second read.
+/// change. Stabilization samples are retained as readings; none are replaced
+/// with a lower value. Child-process exit is not inferred from daemon RSS.
 public enum SnuffMemory {
     public static let settleNanoseconds: UInt64 = 150_000_000
+    public static let stabilityToleranceBytes = 256 * 1024
+    public static let maximumStabilizationSamples = 4
 
     @MainActor
     public static func sample(
-        read: () -> Int = { SystemMetrics.residentBytes() },
+        read: () -> ProcessMemoryReading = { SystemMetrics.memoryReading() },
         teardown: () -> Void,
         settle: () async -> Void = {
             try? await Task.sleep(nanoseconds: SnuffMemory.settleNanoseconds)
@@ -27,45 +128,70 @@ public enum SnuffMemory {
     ) async -> SnuffSample {
         let before = read()
         teardown()
-        await settle()
-        // Return free pages to the OS so the samples reflect the teardown
-        // rather than allocator slack.
-        malloc_zone_pressure_relief(nil, 0)
-        var after = read()
-        // Reclamation is not instantaneous. Poll a short while after the first
-        // settle and keep the low-water reading, so a tiny transient allocation
-        // cannot make teardown look like it added memory.
-        var attempts = 0
-        // Reclaiming a real page frees megabytes. If the first reading is only
-        // a little above the original, polling again just adds latency to a
-        // failed ignite or an empty session without revealing anything.
-        let meaningfulDelta = 1024 * 1024
-        while after - before > meaningfulDelta, attempts < 4 {
+        let immediatelyAfter = read()
+        var readings = [before, immediatelyAfter]
+        var previousRSS = immediatelyAfter.rssBytes ?? before.rssBytes
+        var previousFootprint = immediatelyAfter.physicalFootprintBytes
+            ?? before.physicalFootprintBytes
+        var after = immediatelyAfter
+        var rssIsStable = false
+        var footprintIsStable = false
+        for sampleIndex in 0..<maximumStabilizationSamples {
+            if sampleIndex > 0 {
+                let hasRSS = readings.contains { $0.rssBytes != nil }
+                let hasFootprint = readings.contains { $0.physicalFootprintBytes != nil }
+                if (!hasRSS || rssIsStable) && (!hasFootprint || footprintIsStable) {
+                    break
+                }
+            }
             await settle()
-            malloc_zone_pressure_relief(nil, 0)
-            after = min(after, read())
-            attempts += 1
+            after = read()
+            readings.append(after)
+            if let currentRSS = after.rssBytes {
+                rssIsStable = previousRSS.map {
+                    abs(currentRSS - $0) <= stabilityToleranceBytes
+                } ?? false
+                previousRSS = currentRSS
+            } else {
+                rssIsStable = false
+            }
+            if let currentFootprint = after.physicalFootprintBytes {
+                footprintIsStable = previousFootprint.map {
+                    abs(currentFootprint - $0) <= stabilityToleranceBytes
+                } ?? false
+                previousFootprint = currentFootprint
+            } else {
+                footprintIsStable = false
+            }
         }
-        // The command's own response/teardown allocations can briefly outlive
-        // the measurement by a few hundred KB. The pair describes what the
-        // teardown freed, so never report that snuffing a session added memory.
-        return SnuffSample(before: before, after: min(after, before))
+        return SnuffSample(
+            before: before,
+            immediatelyAfter: immediatelyAfter,
+            after: after,
+            readings: readings,
+            rssStability: after.rssBytes == nil
+                ? .unavailable
+                : (rssIsStable ? .stable : .unstable),
+            physicalFootprintStability: after.physicalFootprintBytes == nil
+                ? .unavailable
+                : (footprintIsStable ? .stable : .unstable)
+        )
     }
 }
 
 public struct SnuffOutcome: Equatable, Sendable {
     public var sessionIDs: [String]
-    public var rssBefore: Int
-    public var rssAfter: Int
+    public var measurement: SnuffSample
     public var remaining: Int
 
+    public var rssBefore: Int? { measurement.before.rssBytes }
+    public var rssAfter: Int? { measurement.after.rssBytes }
+
     public var jsonObject: JSONObject {
-        [
-            "snuffed": .array(sessionIDs.map(JSONValue.string)),
-            "rss_before": .int(rssBefore),
-            "rss_after": .int(rssAfter),
-            "pages_surviving": .int(remaining),
-        ]
+        var fields = measurement.jsonFields
+        fields["snuffed"] = .array(sessionIDs.map(JSONValue.string))
+        fields["pages_surviving"] = .int(remaining)
+        return fields
     }
 }
 
@@ -125,13 +251,12 @@ public final class SessionManager {
 
     public func snuff(id: String) -> SnuffOutcome? {
         guard sessions[id] != nil else { return nil }
-        let before = SystemMetrics.residentBytes()
+        let before = SystemMetrics.memoryReading()
         removeSession(id: id)
-        let after = SystemMetrics.residentBytes()
+        let after = SystemMetrics.memoryReading()
         return SnuffOutcome(
             sessionIDs: [id],
-            rssBefore: before,
-            rssAfter: after,
+            measurement: .immediate(before: before, after: after),
             remaining: sessions.count
         )
     }
@@ -146,21 +271,19 @@ public final class SessionManager {
         )
         return SnuffOutcome(
             sessionIDs: [id],
-            rssBefore: sample.before,
-            rssAfter: sample.after,
+            measurement: sample,
             remaining: sessions.count
         )
     }
 
     public func snuffAll() -> SnuffOutcome {
-        let before = SystemMetrics.residentBytes()
+        let before = SystemMetrics.memoryReading()
         let ids = order
         teardownAll()
-        let after = SystemMetrics.residentBytes()
+        let after = SystemMetrics.memoryReading()
         return SnuffOutcome(
             sessionIDs: ids,
-            rssBefore: before,
-            rssAfter: after,
+            measurement: .immediate(before: before, after: after),
             remaining: sessions.count
         )
     }
@@ -175,8 +298,7 @@ public final class SessionManager {
         )
         return SnuffOutcome(
             sessionIDs: ids,
-            rssBefore: sample.before,
-            rssAfter: sample.after,
+            measurement: sample,
             remaining: sessions.count
         )
     }

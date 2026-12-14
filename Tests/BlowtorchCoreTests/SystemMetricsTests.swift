@@ -5,6 +5,16 @@ import XCTest
 /// BUG 2: a daemon launched through a PATH symlink measured the link (71 bytes)
 /// instead of the real binary, so `calibrate` passed a vacuous 0 KB budget.
 final class SystemMetricsTests: XCTestCase {
+    func testInvalidMemoryReadingsSerializeAsUnavailable() {
+        let reading = ProcessMemoryReading(rssBytes: 0, physicalFootprintBytes: -1)
+
+        XCTAssertNil(reading.rssBytes)
+        XCTAssertNil(reading.physicalFootprintBytes)
+        XCTAssertEqual(reading.jsonFields["rss_bytes"], .null)
+        XCTAssertEqual(reading.jsonFields["physical_footprint_bytes"], .null)
+        XCTAssertEqual(reading.jsonFields["webkit_webcontent_rss_bytes"], .null)
+    }
+
     func testExecutableSizeFollowsSymlinks() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("BlowtorchMetrics-\(UUID().uuidString)", isDirectory: true)
@@ -32,6 +42,15 @@ final class SystemMetricsTests: XCTestCase {
 
 /// BUG 2: a zero measurement must fail a budget check instead of passing it.
 final class CalibrateMeasurementTests: DaemonTestCase {
+    func testUnavailableResidentRSSFailsTheBudgetWithoutReportingZero() throws {
+        let daemon = try makeDaemon()
+        let check = daemon.idleRssCheck(nil)
+
+        XCTAssertEqual(check["pass"]?.boolValue, false)
+        XCTAssertEqual(check["value"], .null)
+        XCTAssertTrue(check["detail"]?.stringValue?.contains("could not measure") == true)
+    }
+
     func testZeroResidentBinaryFailsTheBudget() throws {
         let daemon = try makeDaemon()
         let check = daemon.residentBinaryCheck(0)

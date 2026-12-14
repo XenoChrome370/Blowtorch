@@ -11,10 +11,13 @@ extension Daemon {
 
     func gauge() -> JSONObject {
         let summaries = sessions.summaries()
-        let rss = SystemMetrics.residentBytes()
+        let memoryReading = SystemMetrics.memoryReading()
         var wouldRefuse: [JSONObject] = []
         for session in sessions.allSessions where !session.ceilings.isEmpty {
-            if let ceiling = session.ceilings.rssBytes, rss > ceiling {
+            if let ceiling = session.ceilings.rssBytes,
+               let rss = memoryReading.rssBytes,
+               rss > ceiling
+            {
                 wouldRefuse.append([
                     "session": .string(session.id),
                     "metric": .string("rss"),
@@ -23,7 +26,8 @@ extension Daemon {
                 ])
             }
         }
-        return Wire.success([
+        var fields = memoryReading.jsonFields
+        fields.merge([
             "sessions": .array(summaries.map { .object($0) }),
             "session_count": .int(sessions.count),
             "queue": .object([
@@ -31,12 +35,14 @@ extension Daemon {
                 "depth": .int(requestQueue.depth),
                 "limit": .int(requestQueue.limit),
             ]),
-            "rss_bytes": .int(rss),
             "ember_bytes": .int(ember.totalBytes),
             "ember_entries": .int(ember.count),
             "host_rate_ms": .double(configStore.config.hostRateMs),
             "max_concurrency": .int(configStore.config.maxConcurrency),
             "quenched": .int(quench.list().count),
+            "rss_measurement_status": .string(
+                memoryReading.rssBytes == nil ? "unavailable" : "available"
+            ),
             "temper": .object([
                 "defaults": .object([
                     "rss_bytes": .int(configStore.config.temperRssBytes),
@@ -45,7 +51,8 @@ extension Daemon {
                 ]),
                 "would_refuse": .array(wouldRefuse.map { .object($0) }),
             ]),
-        ])
+        ]) { _, new in new }
+        return Wire.success(fields)
     }
 
     func fetchCommand(_ request: WireRequest) async -> JSONObject {

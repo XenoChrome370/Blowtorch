@@ -93,8 +93,8 @@ extension Daemon {
                     "session": .string(outcome.sessionID),
                     "url": .string(outcome.url),
                     "reason": .string("failure"),
-                    "rss_before": .int(torn.rssBefore),
-                    "rss_after": .int(torn.rssAfter),
+                    "rss_before": ProcessMemoryReading.jsonValue(torn.rssBefore),
+                    "rss_after": ProcessMemoryReading.jsonValue(torn.rssAfter),
                 ])
             }
             return failureResponse(failure, timeoutSeconds: timeout)

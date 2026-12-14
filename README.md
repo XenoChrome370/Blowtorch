@@ -111,8 +111,8 @@ interface; see `bt help` or the CLI contract in [ROADMAP.md](ROADMAP.md#cli-cont
 | Verb | What it does |
 |---|---|
 | `ignite <url>` | Open a URL in a new off-screen session; returns id, title, final URL, status, timing |
-| `snuff <id>` / `snuff --all` | Tear sessions down; reports `rss_before`, `rss_after`, `pages_surviving` |
-| `ps` | List live sessions, age, last action, RSS |
+| `snuff <id>` / `snuff --all` | Tear sessions down; reports daemon RSS/physical-footprint samples before and after, signed changes, and surviving pages |
+| `ps` | List live sessions, age, and last action; per-session memory attribution is unavailable |
 | `read <id\|url>` | Page as markdown/text with stable block ids; `--max`, `--cursor`, `--refresh` |
 | `outline <id>` | Headings and interactive elements, one line each |
 | `find <id> <text>` | Matching block ids plus context; literal by default, `--regex` opt-in |
@@ -142,7 +142,7 @@ interface; see `bt help` or the CLI contract in [ROADMAP.md](ROADMAP.md#cli-cont
 | `flicker <id> [--since hash]` | Only the blocks that changed since a previous read; cheap ETag/Last-Modified pre-check |
 | `ash tail\|stats\|replay` | Audit trail: events, cost accounting, and replay of a session's actions |
 | `quench <id> [--as name]` / `thaw <name>` | Freeze a session to disk and restore it later (blue flame exempt) |
-| `gauge` | Thermal state: sessions, queue depth, RSS, ember bytes, what temper would refuse |
+| `gauge` | Thermal state: sessions, queue depth, daemon RSS and physical footprint, ember bytes, what temper would refuse |
 | `fetch <url> --to <path>` | Deliberate download; records SHA-256 in Ash, refuses overwrite without `--force` |
 | `flame <id> [--recheck]` | DNS/connect/TLS/TTFB/DOM/text phase timings as JSON |
 | `watch <id>` | Read-only terminal view; with `--until-*`, bounded condition monitoring |
@@ -435,8 +435,11 @@ secret fill has no value to replay and is skipped.
 
 `--rss/--cpu/--wall` attach ceilings to a session. The daemon checks them at
 command boundaries and fails with exit 4 (`temper_ceiling`) instead of pushing the
-machine into swap. RSS and CPU are process-wide because WebKit runs pages in
-child processes; `gauge` reports exactly that. `bt quench <id> --as name` freezes
+machine into swap. RSS and CPU limits apply to the daemon process, not an individual
+session. RSS and physical footprint are distinct measurements; WebKit child-process
+memory and shared-memory attribution are unavailable, so no browser-workload total
+is inferred. `bt gauge` reports daemon-wide values and leaves unavailable attribution
+as null. `bt quench <id> --as name` freezes
 the DOM, form state, scroll, and history to `quenched/` and tears the session down
 (`--keep` leaves it running); `bt thaw name` restores it. Blue-flame sessions are
 exempt from quench by design.
@@ -548,31 +551,61 @@ else is `swift build`.
 
 ## Calibration
 
-`bt calibrate` measures what it can from inside the daemon — idle RSS, resident binary
-size, socket mode, blocklist state, and the newest warm page timing — and the client adds
-the command round-trip. Budgets come from [ROADMAP.md](ROADMAP.md#design-constraints).
+`bt calibrate` measures what it can from inside the daemon — RSS, physical footprint,
+resident binary size, socket mode, blocklist state, and the newest warm page timing —
+and the client adds the command round-trip. Budgets come from
+[ROADMAP.md](ROADMAP.md#design-constraints).
 
-Measured on 2026-12-14 with the release build on arm64 macOS (Swift 6.4, WebKit
-22625.2.8.11.9), against a local mock page:
+Final local memory profile, 2026-12-14, arm64 macOS 27.2.1, Swift 6.4, WebKit
+22625.2.8.11.9, release daemon, local mock HTML only. RSS is daemon process RSS;
+physical footprint is reported separately. Values are MiB (1 MiB = 1,048,576 bytes).
 
-| Metric | Measured | Budget | Result |
-|---|---|---|---|
-| Idle daemon RSS (after WebKit frameworks load, no sessions) | 62–85 MB across runs | ≤ 20 MB | **miss** |
-| Resident `blowtorchd` binary | 3,093,976 bytes (2.95 MiB) | ≤ 8 MB | pass |
-| Cold command round-trip (`ping`/`calibrate`, warm daemon) | 5–67 ms | ≤ 120 ms | pass |
-| Warm page open to first text (after one warm-up) | 54 ms | ≤ 400 ms | pass |
-| First page after daemon start | 155–272 ms | ≤ 400 ms | pass |
-| `read` / `forms` / `locate` round-trip (one warm session) | 0–10 ms | — | — |
-| Daemon RSS with three live sessions | ~110 MB | — | — |
+| Scenario | Daemon RSS | Physical footprint | WebKit child RSS |
+|---|---:|---:|---|
+| Fresh daemon | 57.69 MiB | 8.69 MiB | unavailable |
+| Initial idle (2 s) | 57.94 MiB | 8.91 MiB | unavailable |
+| One session | 86.75 MiB | 20.99 MiB | unavailable |
+| Active navigation | 87.09 MiB | 21.20 MiB | unavailable |
+| After quench (zero sessions) | 87.34 MiB | 21.41 MiB | unavailable |
+| Three sessions | 88.06 MiB | 21.38 MiB | unavailable |
+| After snuff all, stabilized for both metrics | 88.08 MiB | 21.25 MiB | unavailable |
+| Extended idle (10 s after snuff) | 87.91 MiB | 21.06 MiB | unavailable |
 
-The idle-RSS miss is not caused by v1.1's optional stores and is dominated by
-WebKit's resident frameworks; the reading varies with how much of WebKit and the
-blocklist cache is mapped. Setting `diagnostics_hook` false did not materially
-change page-open time (51–55 ms in both configurations). Per-session RSS cannot
-be isolated because WebKit runs page content in child processes. Monitoring
-defaults to a 500 ms local poll, so it adds no network traffic and no background
-service. Optional stores (`approvals/`, `memory/`) are created lazily and remain
-empty unless used.
+Across two other cold release runs using the same local fixture, one-session
+measurements ranged from 86.50 to 107.41 MiB RSS and 20.78 to 41.81 MiB
+physical footprint. The source of this between-run spread is unresolved; one
+sample is not a reliable memory baseline. The final snuff sample retained all
+three RSS and physical-footprint readings and reported both metrics stable
+within 256 KiB between the final pair. Stability describes measurement
+variation, not memory ownership or session-attributed reclamation.
+
+The fresh-daemon target of 20 MB RSS remains unmet. A paired debug-build startup
+experiment measured 59.44–59.66 MiB RSS /
+9.88–9.94 MiB footprint with eager `ContentRuleStore` initialization and 58.02–58.22 MiB /
+8.69–8.80 MiB after making it lazy: a reduction of roughly 1.4 MiB RSS and
+1.1–1.2 MiB footprint. This is a modest improvement, not target attainment.
+The profile does not isolate application-controlled overhead from mapped
+framework memory. WebKit XPC children are not reliably attributable to this
+daemon, and shared memory cannot be safely deduplicated here; missing child
+measurements do not mean zero memory. Do not sum child RSS into physical
+footprint or claim session-attributed reclamation.
+
+An idle `vmmap` snapshot measured 8.66 MiB physical footprint and showed
+resident framework mappings even with no sessions: JavaScriptCore 29.4 MiB,
+WebKit 18.1 MiB, and WebCore 43.2 MiB. These per-mapping resident figures
+include shared system pages and cannot be summed into unique physical
+consumption; they support a framework contribution to RSS, not an estimate of
+reclaimable memory.
+
+The final release build measured a 3,139,624-byte `blowtorchd` executable
+(2.99 MiB; ≤8 MB budget) and 286 ms to first text on the first local mock
+navigation (≤400 ms budget). Five warm-daemon `calibrate` command samples were
+1–2 ms, but one first-command sample was 168 ms and failed its 120 ms budget.
+Five `bt ps` calls against the already-resident idle daemon completed below the
+timer's 10 ms display resolution. Absent-daemon startup plus the first command
+varied from 120 to 810 ms in the recorded trials; startup latency is therefore
+not consistently within the 120 ms target. These are local measurements, not
+hosted CI results.
 
 ## Tests
 
@@ -587,6 +620,11 @@ summaries, monitor conditions, collection dedupe, approvals, memory, and
 backward-compatible beam decoding; WebKit-backed daemon tests for locate/act,
 forms, secret redaction, monitoring, diagnostics, approvals, memory, and
 collection; and CLI tests for parsing, help, completions, and MCP mappings.
-Current totals: Protocol 26, Core 103, BTCli 40; 0 failures.
+Latest local totals: Protocol 26, Core 122, BTCli 43; 0 failures (191 total).
 
-`.github/workflows/ci.yml` runs `swift build`, `swift test`, and the Rust tests.
+`.github/workflows/ci.yml` runs Swift build/tests, Rust tests, Python SDK
+compile/package checks, and the TypeScript SDK build. The latest available hosted
+workflow runs predate these fixes and failed during `swift build` because the
+compiler could not type-check the long `BeamDocument.semanticHash` expression.
+That expression is now split into typed components and passes locally; hosted CI
+for this unpushed branch has not been verified.
