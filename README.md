@@ -548,10 +548,12 @@ its SHA-256 against `SHA256SUMS.txt`.
 ### Installation
 
 1. Open the downloaded DMG.
-2. Copy `blowtorchd.app` and `bt` into Applications and a directory on `PATH`, such as
-   `/Applications` and `/usr/local/bin`, or place the supplied tools together in a
-   location you manage.
-3. Try to open `blowtorchd.app`.
+2. Copy `blowtorchd.app` into `~/Library/Application Support/Blowtorch/` (create the
+   `Blowtorch` folder if needed), and copy `bt` into a directory on `PATH`, such as
+   `/usr/local/bin`. The daemon app stays in Application Support instead of appearing
+   in `Applications`.
+3. Open `~/Library/Application Support/Blowtorch/blowtorchd.app` once to approve it
+   with macOS, if prompted.
 
 This personal/open-source build is ad-hoc signed and is not notarized. macOS may show
 an “Apple could not verify this app is free of malware” or similar Privacy & Security
