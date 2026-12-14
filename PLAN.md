@@ -512,29 +512,39 @@ CI on the actual pushed SHA.
 
 ## Work breakdown
 
-- [ ] Fix Swift 6.3 type-checking failure
+- [x] Fix Swift 6.3 type-checking failure
       - files: `Sources/BlowtorchCore/Flicker/Flicker.swift`,
         `Tests/BlowtorchCoreTests/Phase5Tests.swift`
       - check: clean debug build passes with a Swift 6.3-compatible expression shape
         and signature content is unchanged.
-- [ ] Run Swift and lifecycle verification
+- [x] Run Swift and lifecycle verification
       - files: `Sources/BlowtorchCore/**`, `Tests/**`
       - check: all Swift build/tests pass; snuff lifecycle and memory regressions pass.
-- [ ] Audit and run Rust/Python/TypeScript/packaging checks
+- [x] Audit and run Rust/Python/TypeScript/packaging checks
       - files: `.github/workflows/ci.yml`, `rust/**`, `sdks/**`, `scripts/**`
       - check: cargo tests, Python compile/wheel, TypeScript build, shell syntax,
         and bundle/package preflight pass or required credentials are explicitly deferred.
-- [ ] Complete memory investigation
+- [x] Complete memory investigation
       - files: lifecycle and metrics sources/tests; `README.md`; `PLAN.md`
       - check: multiple cold trials distinguish RSS, footprint, retained mappings,
         reclaim timing, and framework/system/cache attribution; no cache purge used.
-- [ ] Update reproducible documentation
+- [x] Update reproducible documentation
       - files: `README.md`, `PLAN.md`
       - check: unmet targets remain unmet; hosted run URL and pushed SHA are recorded
         only after success.
-- [ ] Push final revision and verify hosted CI
+- [x] Verify hosted CI on final merged revision
       - files: git only
       - check: GitHub Actions run associated with the final pushed commit is green.
+
+## Source-level memory follow-up (2026-12-14)
+
+- [x] Replace the `spark()` timeout with an exactly-once race that cancels the losing
+      evaluation/timeout task and clears pending races during session teardown.
+- [x] Test normal Spark completion, timeout, cancellation, teardown, and 20 repeated calls.
+- [x] Repeat create/navigate/destroy cycles 1, 5, 10, and 20 times on one daemon:
+      RSS plateaus around 87.81–88.34 MiB and footprint around 21.28–21.44 MiB after
+      the first session, with zero sessions at every recorded cycle.
+- [ ] Hosted CI rerun for the source-level optimization commit.
 
 ## Validation
 

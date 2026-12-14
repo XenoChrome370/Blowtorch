@@ -45,7 +45,7 @@ final class LifecycleRegressionTests: DaemonTestCase {
         try fixtureHTML.write(to: fixture, atomically: true, encoding: .utf8)
         addTeardownBlock { try? FileManager.default.removeItem(at: fixture) }
 
-        for _ in 0..<3 {
+        for cycle in 0..<20 {
             let ignite = await daemon.dispatch(Wire.request(
                 "ignite",
                 arguments: ["https://fixture.test/repeated"],
@@ -62,7 +62,104 @@ final class LifecycleRegressionTests: DaemonTestCase {
             XCTAssertEqual(snuff["ok"]?.boolValue, true, "snuff failed: \(snuff)")
             XCTAssertEqual(snuff["pages_surviving"]?.intValue, 0)
             XCTAssertEqual(daemon.sessions.count, 0)
+            if cycle == 0 || cycle == 4 || cycle == 9 || cycle == 19 {
+                XCTAssertEqual(daemon.sessions.count, 0)
+            }
         }
+    }
+
+    func testSparkNormalCompletionCancelsTimeoutRace() async throws {
+        let daemon = try makeDaemon()
+        let ignite = try await igniteFixture(daemon)
+        let id = try XCTUnwrap(ignite["session"]?.stringValue)
+        let session = try XCTUnwrap(daemon.sessions.session(id: id))
+
+        let outcome = await session.spark("1 + 1", allowNet: false, timeout: 30)
+
+        XCTAssertFalse(outcome.timedOut)
+        XCTAssertEqual(outcome.type, "number")
+        XCTAssertEqual(session.sparkRaces.count, 0)
+    }
+
+    func testSparkTimeoutRaceReturnsOnceAndCancelsEvaluation() async {
+        var retainedRace: SparkRace?
+        let outcome = await withCheckedContinuation { (continuation: CheckedContinuation<SparkOutcome, Never>) in
+            let race = SparkRace(continuation: continuation)
+            race.start(
+                timeout: 0.01,
+                evaluate: {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    return SparkOutcome(value: .null, type: "late", durationMs: 500, timedOut: false)
+                },
+                timeoutOutcome: {
+                    SparkOutcome(value: .null, type: "timeout", durationMs: 10, timedOut: true)
+                }
+            )
+            retainedRace = race
+        }
+
+        _ = retainedRace
+        XCTAssertTrue(outcome.timedOut)
+        XCTAssertEqual(outcome.type, "timeout")
+    }
+
+    func testSparkRaceCancellationIsExactlyOnce() async {
+        let outcome = await withCheckedContinuation { (continuation: CheckedContinuation<SparkOutcome, Never>) in
+            let race = SparkRace(continuation: continuation)
+            race.start(
+                timeout: 300,
+                evaluate: {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    return SparkOutcome(value: .null, type: "late", durationMs: 500, timedOut: false)
+                },
+                timeoutOutcome: {
+                    SparkOutcome(value: .null, type: "timeout", durationMs: 300000, timedOut: true)
+                }
+            )
+            race.cancel()
+        }
+
+        XCTAssertEqual(outcome.type, "cancelled")
+        XCTAssertFalse(outcome.timedOut)
+    }
+
+    func testSessionTeardownCancelsRegisteredSparkRace() async throws {
+        let daemon = try makeDaemon()
+        let ignite = try await igniteFixture(daemon)
+        let id = try XCTUnwrap(ignite["session"]?.stringValue)
+        let session = try XCTUnwrap(daemon.sessions.session(id: id))
+
+        let outcome = await withCheckedContinuation { (continuation: CheckedContinuation<SparkOutcome, Never>) in
+            let race = SparkRace(continuation: continuation)
+            session.sparkRaces = [race]
+            race.start(
+                timeout: 300,
+                evaluate: {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    return SparkOutcome(value: .null, type: "late", durationMs: 500)
+                },
+                timeoutOutcome: {
+                    SparkOutcome(value: .null, type: "timeout", durationMs: 300000, timedOut: true)
+                }
+            )
+            session.teardown()
+        }
+
+        XCTAssertEqual(outcome.type, "cancelled")
+        XCTAssertEqual(session.sparkRaces.count, 0)
+    }
+
+    func testRepeatedSparkCallsLeaveNoPendingRaces() async throws {
+        let daemon = try makeDaemon()
+        let ignite = try await igniteFixture(daemon)
+        let id = try XCTUnwrap(ignite["session"]?.stringValue)
+        let session = try XCTUnwrap(daemon.sessions.session(id: id))
+
+        for cycle in 0..<20 {
+            let outcome = await session.spark("1 + \(cycle)", allowNet: false, timeout: 30)
+            XCTAssertFalse(outcome.timedOut)
+        }
+        XCTAssertEqual(session.sparkRaces.count, 0)
     }
 }
 
