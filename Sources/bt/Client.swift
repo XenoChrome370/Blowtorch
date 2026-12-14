@@ -134,9 +134,8 @@ public enum DaemonLauncher {
             candidates.append(directory.appendingPathComponent("../blowtorchd.app/Contents/MacOS/blowtorchd").standardizedFileURL)
             candidates.append(directory.appendingPathComponent("../Resources/blowtorchd").standardizedFileURL)
         }
-        // The cask installs blowtorchd.app into an Applications directory while
-        // linking only `bt` into the brew prefix, so neither `bt`'s directory
-        // nor PATH contains a blowtorchd. Search the install locations too.
+        // Keep the background app bundle out of Applications; search its
+        // standard support location as well as legacy Applications installs.
         for directory in applicationDirectories ?? installedApplicationDirectories(environment: environment) {
             candidates.append(directory.appendingPathComponent("blowtorchd.app/Contents/MacOS/blowtorchd"))
         }
@@ -158,11 +157,19 @@ public enum DaemonLauncher {
     ) -> [URL] {
         var directories: [URL] = []
         if let home = environment["HOME"], !home.isEmpty {
-            directories.append(URL(fileURLWithPath: home).appendingPathComponent("Applications"))
-        } else {
+            let homeURL = URL(fileURLWithPath: home)
             directories.append(
-                FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
+                homeURL
+                    .appendingPathComponent("Library/Application Support/Blowtorch", isDirectory: true)
             )
+            directories.append(homeURL.appendingPathComponent("Applications"))
+        } else {
+            let homeURL = FileManager.default.homeDirectoryForCurrentUser
+            directories.append(
+                homeURL
+                    .appendingPathComponent("Library/Application Support/Blowtorch", isDirectory: true)
+            )
+            directories.append(homeURL.appendingPathComponent("Applications"))
         }
         directories.append(URL(fileURLWithPath: "/Applications"))
         return directories

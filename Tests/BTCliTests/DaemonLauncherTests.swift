@@ -2,10 +2,33 @@ import BlowtorchProtocol
 import XCTest
 @testable import bt
 
-/// BUG 3: the cask installs `blowtorchd.app` into an Applications directory and
-/// links only `bt` onto PATH, so the launcher could never find the daemon.
 final class DaemonLauncherTests: XCTestCase {
-    func testLocateFindsInstalledApplicationBundle() throws {
+    func testLocateFindsRuntimeInApplicationSupport() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("BlowtorchLauncher-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+
+        let home = root.appendingPathComponent("home", isDirectory: true)
+        let macOS = home
+            .appendingPathComponent(
+                "Library/Application Support/Blowtorch/blowtorchd.app/Contents/MacOS",
+                isDirectory: true
+            )
+        try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
+
+        let daemon = macOS.appendingPathComponent("blowtorchd")
+        FileManager.default.createFile(atPath: daemon.path, contents: Data("#!/bin/sh\n".utf8))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: daemon.path)
+
+        let found = DaemonLauncher.locate(
+            executable: root.appendingPathComponent("bin/bt"),
+            environment: ["HOME": home.path, "PATH": "/usr/bin:/bin"]
+        )
+
+        XCTAssertEqual(found?.path, daemon.path)
+    }
+
+    func testLocateFindsLegacyApplicationBundle() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("BlowtorchLauncher-\(UUID().uuidString)", isDirectory: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
