@@ -373,8 +373,12 @@ a stale structure can suggest, but it can never click on its own.
 `bt spark <id> '<expression>'` evaluates one expression in the live page and
 returns `value`, `type`, and `duration_ms`. The wall-clock cap (default 250 ms)
 is enforced by racing evaluation; JavaScript already running cannot be
-preempted. Network entry points (`fetch`, XHR, WebSocket, `sendBeacon`) are
-blocked unless `--allow-net`. Every spark appends a line to `ash.jsonl`.
+preempted, and cancelling a Swift task does not cancel JavaScript execution in
+WebKit. If timeout or teardown wins, Blowtorch releases the session references
+it controls as soon as the Spark race returns; the in-flight evaluation may
+retain its `WKWebView` until WebKit completes it. Network entry points (`fetch`,
+XHR, WebSocket, `sendBeacon`) are blocked unless `--allow-net`. Every spark
+appends a line to `ash.jsonl`.
 
 `bt solder <id>` welds the current document into one offline HTML file with
 CSS, fonts, images, and scripts inlined as data URIs, plus a `manifest.json`
