@@ -1,0 +1,97 @@
+name: GitHub Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify Apple Silicon
+        run: |
+          test "$(uname -m)" = "arm64"
+          swift --version
+          xcodebuild -version
+
+      - name: Swift build
+        run: swift build -c release --arch arm64
+
+      - name: Swift tests
+        run: swift test
+
+      - name: Rust compiler tests
+        run: cargo test --locked --manifest-path rust/Cargo.toml
+
+      - name: Python SDK checks
+        run: |
+          python3 -m pip install --disable-pip-version-check setuptools
+          python3 -m compileall -q sdks/python/blowtorch
+          python3 -m pip wheel --no-deps --no-build-isolation sdks/python --wheel-dir "$RUNNER_TEMP/python-sdk"
+
+      - name: TypeScript SDK build
+        run: |
+          npm ci --ignore-scripts --prefix sdks/typescript
+          npm --prefix sdks/typescript run build
+
+      - name: Build arm64 DMG and ZIP
+        run: |
+          ./scripts/package.sh
+          VERSION="$(sed -n 's/.*static let current = "\(.*\)"/\1/p' Sources/BlowtorchProtocol/Wire.swift | head -1)"
+          DMG="dist/Blowtorch-$VERSION.dmg"
+          ZIP="dist/Blowtorch-$VERSION.zip"
+          ditto -c -k --sequesterRsrc --keepParent build/blowtorchd.app build/bin/bt "$ZIP"
+          shasum -a 256 "$DMG" "$ZIP" > "dist/SHA256SUMS.txt"
+
+      - name: Verify arm64 artifacts
+        run: |
+          set -euo pipefail
+          test "$(lipo -archs build/blowtorchd.app/Contents/MacOS/blowtorchd)" = "arm64"
+          test "$(lipo -archs build/bin/bt)" = "arm64"
+          codesign --verify --deep --strict build/blowtorchd.app
+          codesign --verify --deep --strict build/bin/bt
+          hdiutil verify dist/Blowtorch-*.dmg
+
+      - name: Test packaged daemon and CLI
+        run: |
+          set -euo pipefail
+          MOUNT="/tmp/Blowtorch-DMG"
+          INSTALL="/tmp/Blowtorch-Install"
+          VERSION="$(sed -n 's/.*static let current = "\(.*\)"/\1/p' Sources/BlowtorchProtocol/Wire.swift | head -1)"
+          DMG="dist/Blowtorch-$VERSION.dmg"
+          rm -rf "$MOUNT" "$INSTALL"
+          mkdir -p "$MOUNT" "$INSTALL"
+          hdiutil attach -nobrowse -mountpoint "$MOUNT" "$DMG"
+          cp -R "$MOUNT/blowtorchd.app" "$INSTALL/"
+          cp "$MOUNT/bt" "$INSTALL/"
+          hdiutil detach "$MOUNT"
+
+          export BLOWTORCH_HOME="$RUNNER_TEMP/blowtorch-release"
+          export BLOWTORCH_DAEMON="$INSTALL/blowtorchd.app/Contents/MacOS/blowtorchd"
+          rm -rf "$BLOWTORCH_HOME"
+          "$INSTALL/bt" up
+          "$INSTALL/bt" ping
+          "$INSTALL/bt" mcp <<< '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"release-audit","version":"1.0"}}}'
+          "$INSTALL/bt" down
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/.*static let current = "\(.*\)"/\1/p' Sources/BlowtorchProtocol/Wire.swift | head -1)"
+          TAG="v$VERSION"
+          DMG="dist/Blowtorch-$VERSION.dmg"
+          ZIP="dist/Blowtorch-$VERSION.zip"
+          awk '/^## 1\.1\.0 /{found=1} found{print}' CHANGELOG.md > dist/CHANGELOG-1.1.0.md
+          gh release view "$TAG" >/dev/null 2>&1 && exit 0
+          gh release create "$TAG" "$DMG" "$ZIP" dist/SHA256SUMS.txt \
+            --title "Blowtorch $VERSION" \
+            --notes-file dist/CHANGELOG-1.1.0.md

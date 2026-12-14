@@ -10,12 +10,19 @@ concurrency:
 
 jobs:
   test:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-14
+          - macos-latest
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Show toolchain
         run: |
+          test "$(uname -m)" = "arm64"
           swift --version
           xcodebuild -version
           xcrun --show-sdk-platform-path
@@ -23,7 +30,7 @@ jobs:
           cargo --version
 
       - name: Swift build
-        run: swift build
+        run: swift build -c release --arch arm64
 
       - name: Swift tests
         run: swift test

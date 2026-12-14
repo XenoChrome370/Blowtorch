@@ -56,7 +56,7 @@ rust/                  build-time EasyList → WebKit content-rule compiler
 sdks/
   python/              typed wrapper that spawns `bt --json`
   typescript/          typed wrapper that spawns `bt --json`
-scripts/               bundle, sign, notarize, blocklist refresh, cask template
+scripts/               bundle, package, blocklist refresh
 ```
 
 ## Requirements
@@ -538,20 +538,48 @@ and no network; WebKit compiles the list once and caches it by content hash.
 
 ## Distribution
 
-`scripts/package.sh` builds universal binaries, wraps the daemon, signs both with a
-Developer ID, and writes `dist/Blowtorch-<version>.dmg`. Then:
+Blowtorch 1.1.0 supports macOS 14 Sonoma or newer on Apple Silicon (`arm64`) only.
+Intel Macs and `x86_64` artifacts are not supported.
+
+Release artifacts are published only through GitHub Releases. Download
+`Blowtorch-<version>.dmg` or the ZIP alternative from the release page and verify
+its SHA-256 against `SHA256SUMS.txt`.
+
+### Installation
+
+1. Open the downloaded DMG.
+2. Copy `blowtorchd.app` and `bt` into Applications and a directory on `PATH`, such as
+   `/Applications` and `/usr/local/bin`, or place the supplied tools together in a
+   location you manage.
+3. Try to open `blowtorchd.app`.
+
+This personal/open-source build is ad-hoc signed and is not notarized. macOS may show
+an “Apple could not verify this app is free of malware” or similar Privacy & Security
+warning. In System Settings → Privacy & Security, find Blowtorch and choose **Open
+Anyway**, then confirm the prompt. The application will remain blocked again only if
+the quarantine flag is restored or a different unnotarized copy is used.
+
+Do not disable Gatekeeper globally. Gatekeeper may report `spctl` rejection for this
+ad-hoc signed, unnotarized application; that result is expected and is not a substitute
+for manual release testing.
+
+`bt` starts `blowtorchd` on demand. Runtime state is stored under `~/.blowtorch`
+unless `BLOWTORCH_HOME` is set. The daemon is an accessory app with no menu or dock
+presence.
+
+### Local packaging
 
 ```bash
-./scripts/notarize.sh dist/Blowtorch-<version>.dmg
+./scripts/package.sh
 ```
 
-You need a 10-character team ID (`BLOWTORCH_TEAM_ID=…`), a Developer ID Application
-certificate, and notary credentials. No credentials are stored in this repository.
+The script requires an arm64 macOS build environment and produces:
 
-`scripts/Casks/blowtorch.rb` is the Homebrew cask template: fill in the release
-URL owner and the DMG's `sha256`, then `brew install --cask blowtorch` from a tap.
-Signing and notarization are the only steps that need credentials; everything
-else is `swift build`.
+- `dist/Blowtorch-<version>.dmg`
+- `dist/Blowtorch-<version>.dmg.sha256`
+
+The app, daemon, and CLI are arm64-only and ad-hoc signed. No Apple account,
+certificate, notarization credential, or Homebrew setup is required.
 
 ## Calibration
 
