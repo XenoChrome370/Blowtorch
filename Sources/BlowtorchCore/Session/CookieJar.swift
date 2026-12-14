@@ -5,6 +5,7 @@ import WebKit
 /// Async wrappers over `WKHTTPCookieStore`. Cookies belong to a nozzle's data
 /// store, so repairing a login writes to the identity the session burns through.
 public enum CookieJar {
+    @MainActor
     public static func all(in store: WKWebsiteDataStore) async -> [HTTPCookie] {
         await withCheckedContinuation { continuation in
             store.httpCookieStore.getAllCookies { cookies in
@@ -13,6 +14,7 @@ public enum CookieJar {
         }
     }
 
+    @MainActor
     public static func set(_ cookie: HTTPCookie, in store: WKWebsiteDataStore) async {
         await withCheckedContinuation { continuation in
             store.httpCookieStore.setCookie(cookie) {
@@ -21,6 +23,7 @@ public enum CookieJar {
         }
     }
 
+    @MainActor
     public static func delete(_ cookie: HTTPCookie, in store: WKWebsiteDataStore) async {
         await withCheckedContinuation { continuation in
             store.httpCookieStore.delete(cookie) {

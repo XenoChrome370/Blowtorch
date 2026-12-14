@@ -17,7 +17,7 @@ extension Daemon {
             guard let url = session.webView.url ?? session.currentURL else {
                 return Wire.failure(.pageFailure, message: "the session has no current URL")
             }
-            let timeout = max(1, (request.options["timeout_ms"]?.doubleValue ?? 30_000) / 1000)
+            let timeout = min(3600, max(1, (request.options["timeout_ms"]?.doubleValue ?? 30_000) / 1000))
             let since = request.options["since"]?.stringValue
             let entry = ember.entry(forURL: url.absoluteString)
 
@@ -76,9 +76,7 @@ extension Daemon {
                 document = await session.extractBeam()
                 finalURL = (session.webView.url ?? url).absoluteString
             } else {
-                let probe = Task { await TimingProbe.measure(url) }
                 let outcome = await session.navigate(.reload, timeout: timeout)
-                session.recordNetworkTiming(await probe.value)
                 if let outcome, let failure = outcome.failure {
                     return failureResponse(failure, timeoutSeconds: timeout)
                 }

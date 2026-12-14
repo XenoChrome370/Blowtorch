@@ -1,9 +1,9 @@
 import BlowtorchProtocol
 import Foundation
 
-/// Network phase timings gathered by an out-of-band probe. WebKit does not
-/// expose DNS/connect/TLS for a document, so one cheap HEAD request gives real
-/// numbers; the text phase still comes from the page itself.
+/// Network phase timings gathered by an out-of-band probe. Normal navigations
+/// read the page's Performance Timeline instead; this probe exists for the
+/// explicit `bt flame --recheck` request, where a fresh HEAD is intended.
 public struct NetworkTiming: Equatable, Sendable {
     public var dnsMs: Int
     public var connectMs: Int

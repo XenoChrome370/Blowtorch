@@ -93,8 +93,16 @@ extension Daemon {
             return Wire.failure(.badArguments, message: "import-nozzle needs an archive path", hint: "bt import-nozzle research.btnozzle")
         }
         let url = URL(fileURLWithPath: raw)
+        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+           size > 16 * 1024 * 1024
+        {
+            return Wire.failure(.archiveInvalid, message: "the archive is larger than 16 MiB")
+        }
         guard let data = try? Data(contentsOf: url) else {
             return Wire.failure(.notFound, message: "no archive at \(raw)")
+        }
+        guard data.count <= 16 * 1024 * 1024 else {
+            return Wire.failure(.archiveInvalid, message: "the archive is larger than 16 MiB")
         }
 
         do {
@@ -131,8 +139,11 @@ extension Daemon {
                 )
             }
             let existing = nozzles.load(requestedName)
+            let archivedIdentifier = nozzleObject["identifier"]?.stringValue.flatMap { value in
+                UUID(uuidString: value) == nil ? nil : value
+            }
             let identifier = existing?.identifier
-                ?? nozzleObject["identifier"]?.stringValue
+                ?? archivedIdentifier
                 ?? UUID().uuidString
             let identity = NozzleIdentity(
                 name: requestedName,

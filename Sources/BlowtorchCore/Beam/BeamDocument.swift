@@ -1,5 +1,6 @@
 import BlowtorchProtocol
 import CryptoKit
+import Darwin
 import Foundation
 
 public enum BeamError: Error, Equatable, Sendable {
@@ -463,7 +464,7 @@ public struct BeamDocument: Codable, Equatable, Sendable {
         }
 
         let start = try Self.startIndex(in: matched, cursor: cursor)
-        let limit = max(1, maxMatches)
+        let limit = Self.pageLimit(maxMatches)
         let end = min(matched.count, start + limit)
         let window = Array(matched[start..<end])
         let truncated = end < matched.count
@@ -477,7 +478,7 @@ public struct BeamDocument: Codable, Equatable, Sendable {
 
     private func slice(_ source: [BeamBlock], cursor: String?, maxBlocks: Int, total: Int) throws -> BeamWindow {
         let start = try Self.startIndex(in: source, cursor: cursor)
-        let limit = max(1, maxBlocks)
+        let limit = Self.pageLimit(maxBlocks)
         let end = min(source.count, start + limit)
         let window = Array(source[start..<end])
         let truncated = end < source.count
@@ -503,6 +504,13 @@ public struct BeamDocument: Codable, Equatable, Sendable {
             throw BeamError.unknownCursor(cursor)
         }
         return source.index(after: index)
+    }
+
+    /// Bound an untrusted page size before `start + limit` can overflow. The cap
+    /// is far above any real page window while keeping the arithmetic and the
+    /// response size finite.
+    private static func pageLimit(_ requested: Int) -> Int {
+        min(max(1, requested), 100_000)
     }
 
     private static func contextLine(_ block: BeamBlock) -> String {
@@ -561,5 +569,29 @@ enum ContentHash {
 
     static func hex(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Hash a file in fixed-size chunks. POSIX read into one reusable buffer
+    /// avoids Foundation's autoreleased `Data` chunks accumulating in a long
+    /// request task (which can leave tens of MB of freed allocator pages).
+    static func hex(fileAt url: URL) -> String? {
+        let fd = open(url.path, O_RDONLY)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var buffer = [UInt8](repeating: 0, count: 1 << 20)
+        var hasher = SHA256()
+        while true {
+            let count = Darwin.read(fd, &buffer, buffer.count)
+            if count > 0 {
+                buffer.withUnsafeBytes { raw in
+                    hasher.update(bufferPointer: UnsafeRawBufferPointer(rebasing: raw.prefix(count)))
+                }
+                continue
+            }
+            if count < 0, errno == EINTR { continue }
+            if count < 0 { return nil }
+            break
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }

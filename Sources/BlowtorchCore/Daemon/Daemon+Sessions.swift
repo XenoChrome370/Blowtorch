@@ -28,9 +28,9 @@ extension Daemon {
         let blockAds = request.options["block_ads"]?.boolValue
             ?? defaults["block_ads"]?.boolValue
             ?? configStore.config.blockAds
-        let timeoutSeconds = max(
-            1,
-            (request.options["timeout_ms"]?.doubleValue ?? 30_000) / 1000
+        let timeoutSeconds = min(
+            3600,
+            max(1, (request.options["timeout_ms"]?.doubleValue ?? 30_000) / 1000)
         )
 
         let resolved: ResolvedNozzle
@@ -60,9 +60,6 @@ extension Daemon {
         let mock = mockHTML(for: url, request: request)
 
         await contentRules.prepare(blockAds: blockAds)
-        let probeTask: Task<NetworkTiming?, Never>? = mock == nil
-            ? Task { await TimingProbe.measure(url) }
-            : nil
         let outcome = await sessions.ignite(
             url: url,
             privateBrowsing: privateBrowsing,
@@ -77,7 +74,6 @@ extension Daemon {
             mockHTML: mock,
             diagnosticsHook: configStore.config.diagnosticsHook
         )
-        let network = await probeTask?.value
 
         var fields: JSONObject = [
             "session": .string(outcome.sessionID),
@@ -133,22 +129,24 @@ extension Daemon {
             return Wire.failure(described.0, message: described.1, hint: described.2, fields: fields)
         }
 
-        let session = sessions.session(id: outcome.sessionID)
-        if let session {
-            await configureFlue(session, request: request, url: url)
-            session.recordNetworkTiming(network)
-            fields["timing"] = .object((session.lastTiming ?? outcome.timing).jsonObject())
-            fields["flame"] = .object(session.flameTiming.jsonObject())
+        guard let session = sessions.session(id: outcome.sessionID) else {
+            return Wire.failure(
+                .internalError,
+                message: "session \(outcome.sessionID) vanished before it could be read"
+            )
+        }
+        await configureFlue(session, request: request, url: url)
+        fields["timing"] = .object((session.lastTiming ?? outcome.timing).jsonObject())
+        fields["flame"] = .object(session.flameTiming.jsonObject())
 
-            // Report the same beam window `bt read` would: the extractor has
-            // already run, so the block count and truncation are real.
-            let document = await session.extractBeam()
-            let beamURL = (session.webView.url ?? session.currentURL)?.absoluteString ?? outcome.url
-            ember.store(document, url: beamURL, title: session.title, nozzle: session.nozzleName)
-            if let window = try? document.window(cursor: nil, maxBlocks: configStore.config.readMaxBlocks) {
-                fields["truncated"] = .bool(window.truncated)
-                fields["total_blocks"] = .int(window.totalBlocks)
-            }
+        // Report the same beam window `bt read` would: the extractor has
+        // already run, so the block count and truncation are real.
+        let document = await session.extractBeam()
+        let beamURL = (session.webView.url ?? session.currentURL)?.absoluteString ?? outcome.url
+        ember.store(document, url: beamURL, title: session.title, nozzle: session.nozzleName)
+        if let window = try? document.window(cursor: nil, maxBlocks: configStore.config.readMaxBlocks) {
+            fields["truncated"] = .bool(window.truncated)
+            fields["total_blocks"] = .int(window.totalBlocks)
         }
 
         ash.append([
@@ -158,7 +156,7 @@ extension Daemon {
             "nozzle": .string(resolved.name),
             "url": .string(outcome.url),
             "status": outcome.status.map(JSONValue.int) ?? .null,
-            "bytes": .int(session.map { responseBytes($0.lastResponseHeaders) } ?? 0),
+            "bytes": .int(responseBytes(session.lastResponseHeaders)),
             "text_ms": .int(outcome.timing.textMs),
         ])
         log.info("ignite \(url.absoluteString) -> \(outcome.sessionID) in \(outcome.timing.textMs)ms")

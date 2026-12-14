@@ -62,13 +62,49 @@ def run(
     process_env = dict(os.environ)
     if env:
         process_env.update(env)
-    completed = subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        env=process_env,
-        timeout=timeout,
-    )
+    try:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            env=process_env,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as error:
+        # The contract's timeout code exits 2; surface it the same way the CLI
+        # does instead of leaking subprocess.TimeoutExpired.
+        payload = {
+            "ok": False,
+            "error": {
+                "code": "timeout",
+                "message": f"bt did not answer within {timeout}s",
+                "hint": "raise timeout or check the daemon with bt logs",
+            },
+        }
+        raise BlowtorchError(
+            code="timeout",
+            message=payload["error"]["message"],
+            hint=payload["error"]["hint"],
+            exit_code=2,
+            payload=payload,
+        ) from error
+    except FileNotFoundError as error:
+        payload = {
+            "ok": False,
+            "error": {
+                "code": "daemon_unavailable",
+                "message": f"could not run {binary}: {error}",
+                "hint": "install bt or pass binary=/path/to/bt",
+            },
+        }
+        raise BlowtorchError(
+            code="daemon_unavailable",
+            message=payload["error"]["message"],
+            hint=payload["error"]["hint"],
+            exit_code=6,
+            payload=payload,
+        ) from error
+
     line = completed.stdout.strip().splitlines()
     payload: dict[str, Any]
     if line:

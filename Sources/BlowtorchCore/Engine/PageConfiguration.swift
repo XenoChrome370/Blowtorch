@@ -70,6 +70,13 @@ public enum PageConfiguration {
         {
             return WKWebsiteDataStore(forIdentifier: identifier)
         }
+        // A named nozzle with an unusable identifier must not share the default
+        // store. Keep it isolated and ephemeral instead.
+        if let nozzle,
+           !NozzleIdentity.syntheticNames.contains(nozzle.name)
+        {
+            return .nonPersistent()
+        }
         return .default()
     }
 

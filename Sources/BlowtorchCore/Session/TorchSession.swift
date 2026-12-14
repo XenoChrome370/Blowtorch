@@ -298,6 +298,7 @@ public final class TorchSession: NSObject {
             NavigationPreheat.shared.expect(url, enabled: true)
         }
 
+        lastDocumentSource = "network"
         beginNavigation(timeout: timeout)
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             self.continuation = continuation
@@ -417,7 +418,7 @@ public final class TorchSession: NSObject {
     ) async -> SparkOutcome {
         let started = Date()
         let script = PageScript.spark(expression, allowNet: allowNet)
-        let cap = max(0.001, timeout)
+        let cap = min(max(timeout, 0.001), 300)
 
         return await withCheckedContinuation { continuation in
             final class Once {
@@ -425,7 +426,8 @@ public final class TorchSession: NSObject {
             }
             let once = Once()
 
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
                 let raw = try? await self.webView.evaluateJavaScript(script)
                 let elapsed = Int((Date().timeIntervalSince(started) * 1000).rounded())
                 guard !once.finished else { return }
@@ -667,17 +669,30 @@ public final class TorchSession: NSObject {
     // MARK: - Navigation helpers
 
     private func beginNavigation(timeout: TimeInterval) {
+        // A caller must never be left awaiting a continuation that has been
+        // replaced by a newer navigation.
+        if continuation != nil {
+            finish(failure: .transport("navigation superseded by a newer request"))
+        }
+
         lastActionAt = Date()
         lastFailure = nil
         didFinishLoading = false
         pendingStatus = nil
+        title = ""
+        status = nil
+        lastTiming = nil
+        lastNetworkTiming = nil
+        lastBeamHash = nil
+        sensitiveBlocks.removeAll()
         lastRequestHeaders = [:]
         lastResponseHeaders = [:]
         navigationStartedAt = Date()
 
         if let timeoutTask { timeoutTask.cancel() }
+        let bounded = min(max(timeout, 0.1), 86_400)
         timeoutTask = Task { [weak self] in
-            let nanoseconds = UInt64(max(timeout, 0.1) * 1_000_000_000)
+            let nanoseconds = UInt64(bounded * 1_000_000_000)
             try? await Task.sleep(nanoseconds: nanoseconds)
             guard !Task.isCancelled else { return }
             await MainActor.run {
@@ -697,9 +712,31 @@ public final class TorchSession: NSObject {
         if title.isEmpty, let host = (webView.url ?? currentURL)?.host {
             title = host
         }
+        if lastFailure == nil {
+            await captureNavigationTiming()
+        }
         if lastTiming == nil {
             lastTiming = NavigationTiming()
         }
+    }
+
+    /// Read the real navigation phases from the page's Performance Timeline.
+    /// This describes the document WebKit loaded instead of issuing a second
+    /// out-of-band request for the same numbers.
+    private func captureNavigationTiming() async {
+        guard lastDocumentSource == "network" else { return }
+        guard let raw = try? await webView.evaluateJavaScript(PageScript.navigationTiming()) as? String,
+              let data = raw.data(using: .utf8),
+              let object = try? JSONDecoder().decode(JSONValue.self, from: data).objectValue
+        else { return }
+
+        var timing = lastTiming ?? NavigationTiming()
+        guard object["ttfb_ms"] != nil else { return }
+        timing.dnsMs = object["dns_ms"]?.intValue ?? 0
+        timing.connectMs = object["connect_ms"]?.intValue ?? 0
+        timing.tlsMs = object["tls_ms"]?.intValue ?? 0
+        timing.ttfbMs = object["ttfb_ms"]?.intValue ?? 0
+        lastTiming = timing
     }
 
     private func currentOutcome(fallbackURL: URL? = nil) -> IgniteOutcome {
@@ -750,12 +787,18 @@ public final class TorchSession: NSObject {
     public func teardown() {
         timeoutTask?.cancel()
         timeoutTask = nil
+        didFinishLoading = true
+        pendingUploadFiles = nil
         if let continuation {
             self.continuation = nil
             continuation.resume()
         }
         webView.stopLoading()
         webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        let controller = webView.configuration.userContentController
+        controller.removeAllUserScripts()
+        controller.removeAllContentRuleLists()
         webView.removeFromSuperview()
         window.contentView = nil
         window.orderOut(nil)

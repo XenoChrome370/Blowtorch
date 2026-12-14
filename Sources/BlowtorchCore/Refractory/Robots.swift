@@ -145,6 +145,7 @@ public final class RobotsCache {
 
     private var entries: [String: Entry] = [:]
     private let ttl: TimeInterval = 3600
+    private let maxHosts = 512
     private let session: URLSession
 
     public init(session: URLSession = .shared) {
@@ -168,6 +169,11 @@ public final class RobotsCache {
         }
 
         let rules = await fetch(host: host, scheme: scheme, userAgent: userAgent)
+        if entries[host] == nil, entries.count >= maxHosts,
+           let oldest = entries.min(by: { $0.value.fetchedAt < $1.value.fetchedAt })?.key
+        {
+            entries.removeValue(forKey: oldest)
+        }
         entries[host] = Entry(rules: rules, fetchedAt: Date())
         return rules
     }

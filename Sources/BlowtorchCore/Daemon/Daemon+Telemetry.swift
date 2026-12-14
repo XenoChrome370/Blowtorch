@@ -94,29 +94,45 @@ extension Daemon {
         }
 
         do {
-            let (data, response) = try await URLSession.shared.data(for: urlRequest)
+            // Stream the response to a temporary file. Buffering the whole body
+            // in the daemon would make one large fetch an out-of-memory risk for
+            // every live session. The destination is replaced only after the
+            // complete file is on disk.
+            let (downloaded, response) = try await URLSession.shared.download(for: urlRequest)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            try FileManager.default.createDirectory(
-                at: target.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try data.write(to: target, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
-            let sha = ContentHash.hex(data)
+            let manager = FileManager.default
+            let parent = target.deletingLastPathComponent()
+            try manager.createDirectory(at: parent, withIntermediateDirectories: true)
+            let temp = parent.appendingPathComponent(".bt-fetch-\(UUID().uuidString)")
+            defer { try? manager.removeItem(at: temp) }
+            try manager.copyItem(at: downloaded, to: temp)
+            try? manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temp.path)
+            guard let attributes = try? manager.attributesOfItem(atPath: temp.path),
+                  let size = attributes[.size] as? NSNumber,
+                  let sha = ContentHash.hex(fileAt: temp)
+            else {
+                return Wire.failure(.internalError, message: "could not read the downloaded file")
+            }
+            if force, manager.fileExists(atPath: target.path) {
+                _ = try manager.replaceItemAt(target, withItemAt: temp)
+            } else {
+                try manager.moveItem(at: temp, to: target)
+            }
+            let bytes = size.intValue
             ash.append([
                 "event": .string("fetch"),
                 "nozzle": .string(resolved.name),
                 "url": .string(url.absoluteString),
                 "path": .string(target.path),
                 "sha256": .string(sha),
-                "bytes": .int(data.count),
+                "bytes": .int(bytes),
                 "status": .int(status),
             ])
-            log.info("fetch \(url.absoluteString) -> \(target.path) (\(data.count) bytes)")
+            log.info("fetch \(url.absoluteString) -> \(target.path) (\(bytes) bytes)")
             return Wire.success([
                 "url": .string(url.absoluteString),
                 "path": .string(target.path),
-                "bytes": .int(data.count),
+                "bytes": .int(bytes),
                 "sha256": .string(sha),
                 "status": .int(status),
                 "nozzle": .string(resolved.name),

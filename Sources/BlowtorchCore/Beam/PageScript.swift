@@ -396,6 +396,28 @@ enum PageScript {
     /// One bounded snapshot for `bt diagnose`. Resource entries are Performance
     /// Timing data only: WebKit's public API does not expose request/response
     /// bodies or a complete network failure list.
+    static func navigationTiming() -> String {
+        ##"""
+        (() => {
+          try {
+            const nav = performance.getEntriesByType('navigation')[0];
+            if (!nav) return '{}';
+            const ms = (start, end) => {
+              const a = Number(start), b = Number(end);
+              return Number.isFinite(a) && Number.isFinite(b) && b >= a ? Math.round(b - a) : 0;
+            };
+            return JSON.stringify({
+              dns_ms: ms(nav.domainLookupStart, nav.domainLookupEnd),
+              connect_ms: ms(nav.connectStart, nav.connectEnd),
+              tls_ms: Number(nav.secureConnectionStart) > 0
+                ? ms(nav.secureConnectionStart, nav.connectEnd) : 0,
+              ttfb_ms: ms(nav.requestStart, nav.responseStart)
+            });
+          } catch (e) { return '{}'; }
+        })()
+        """##
+    }
+
     static func diagnostics() -> String {
         ##"""
         (() => {

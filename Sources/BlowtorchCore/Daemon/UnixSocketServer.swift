@@ -22,15 +22,28 @@ public enum SocketServerError: LocalizedError {
 
 /// One request per connection, one NDJSON line in each direction. The listener
 /// is nonblocking; one read source per client keeps a slow page load from
-/// blocking a `ping`.
+/// blocking a `ping`. Responses are written on a concurrent queue so a client
+/// that stops reading cannot stall the listener or another connection.
 public final class UnixSocketServer: @unchecked Sendable {
     public typealias Handler = @Sendable (JSONObject) async -> JSONObject
+
+    /// A request larger than this is refused rather than buffered without bound.
+    /// Every real verb fits comfortably inside it.
+    static let defaultMaxRequestBytes = 8 * 1024 * 1024
+    /// How long a response may wait for a client that is not reading.
+    private static let responseTimeout: TimeInterval = 10
 
     public var handler: Handler?
 
     private let path: String
     private let log: TorchLog
+    private let maxRequestBytes: Int
     private let queue = DispatchQueue(label: "app.blowtorch.socket")
+    private let responseQueue = DispatchQueue(
+        label: "app.blowtorch.socket.response",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
 
     private var listenFD: Int32 = -1
     private var acceptSource: DispatchSourceRead?
@@ -47,9 +60,14 @@ public final class UnixSocketServer: @unchecked Sendable {
         }
     }
 
-    public init(path: String, log: TorchLog) {
+    public convenience init(path: String, log: TorchLog) {
+        self.init(path: path, log: log, maxRequestBytes: Self.defaultMaxRequestBytes)
+    }
+
+    init(path: String, log: TorchLog, maxRequestBytes: Int) {
         self.path = path
         self.log = log
+        self.maxRequestBytes = max(1024, maxRequestBytes)
     }
 
     public func start() throws {
@@ -174,25 +192,38 @@ public final class UnixSocketServer: @unchecked Sendable {
     }
 
     private func read(_ connection: Connection) {
-        var chunk = [UInt8](repeating: 0, count: 8192)
-        let count = recv(connection.fd, &chunk, chunk.count, 0)
-        if count > 0 {
-            connection.buffer.append(contentsOf: chunk.prefix(count))
-        } else if count < 0, errno == EAGAIN || errno == EWOULDBLOCK {
-            return
-        }
+        var chunk = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            let count = recv(connection.fd, &chunk, chunk.count, 0)
+            if count > 0 {
+                connection.buffer.append(contentsOf: chunk.prefix(count))
 
-        if let newline = connection.buffer.firstIndex(of: 0x0A) {
-            let line = Data(connection.buffer[..<newline])
-            finish(connection, line: line)
-            return
-        }
-        if count <= 0 {
+                if let newline = connection.buffer.firstIndex(of: 0x0A) {
+                    let line = Data(connection.buffer[..<newline])
+                    finish(connection, line: line)
+                    return
+                }
+                if connection.buffer.count > maxRequestBytes {
+                    finish(connection, line: connection.buffer)
+                    return
+                }
+                continue
+            }
+            if count < 0, errno == EAGAIN || errno == EWOULDBLOCK {
+                return
+            }
+            if count < 0 {
+                cancel(connection)
+                return
+            }
+
+            // EOF. A client that half-closes after one line is still answered.
             if connection.buffer.isEmpty {
                 cancel(connection)
             } else {
                 finish(connection, line: connection.buffer)
             }
+            return
         }
     }
 
@@ -200,11 +231,23 @@ public final class UnixSocketServer: @unchecked Sendable {
         let fd = connection.fd
         cancel(connection)
 
+        guard line.count <= maxRequestBytes else {
+            Self.respond(
+                fd,
+                Wire.failure(
+                    .badArguments,
+                    message: "request is larger than \(maxRequestBytes) bytes",
+                    hint: "send one small NDJSON object"
+                )
+            )
+            return
+        }
+
         let request: JSONObject
         do {
             request = try NDJSON.decodeLine(line)
         } catch {
-            respond(
+            Self.respond(
                 fd,
                 Wire.failure(.badArguments, message: "request is not a JSON object", hint: "send one NDJSON object")
             )
@@ -212,14 +255,14 @@ public final class UnixSocketServer: @unchecked Sendable {
         }
 
         guard let handler else {
-            respond(fd, Wire.failure(.internalError, message: "daemon has no request handler"))
+            Self.respond(fd, Wire.failure(.internalError, message: "daemon has no request handler"))
             return
         }
 
         Task { [weak self] in
             let response = await handler(request)
-            self?.queue.async {
-                self?.respond(fd, response)
+            self?.responseQueue.async {
+                Self.respond(fd, response)
             }
         }
     }
@@ -230,18 +273,44 @@ public final class UnixSocketServer: @unchecked Sendable {
         connections.removeValue(forKey: connection.fd)
     }
 
-    private func respond(_ fd: Int32, _ object: JSONObject) {
+    private static func respond(_ fd: Int32, _ object: JSONObject) {
         if let data = try? NDJSON.encodeLine(object) {
-            data.withUnsafeBytes { raw in
-                guard let base = raw.baseAddress else { return }
-                var offset = 0
-                while offset < data.count {
-                    let written = write(fd, base.advanced(by: offset), data.count - offset)
-                    if written <= 0 { break }
-                    offset += written
-                }
-            }
+            _ = writeAll(fd, data: data)
         }
         close(fd)
+    }
+
+    /// Write every byte, waiting for the socket to become writable when a
+    /// nonblocking write fills the peer's receive buffer. The previous loop
+    /// stopped at the first `EAGAIN`, which truncated any response larger than
+    /// the socket buffer.
+    private static func writeAll(_ fd: Int32, data: Data) -> Bool {
+        let deadline = Date().addingTimeInterval(responseTimeout)
+        return data.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return true }
+            var offset = 0
+            while offset < data.count {
+                let written = write(fd, base.advanced(by: offset), data.count - offset)
+                if written > 0 {
+                    offset += written
+                    continue
+                }
+                if written < 0, errno == EINTR { continue }
+                guard written < 0, errno == EAGAIN || errno == EWOULDBLOCK else { return false }
+
+                var descriptor = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                let remaining = deadline.timeIntervalSinceNow
+                guard remaining > 0 else { return false }
+                let waitMs = Int32(min(remaining * 1000, 1000))
+                let ready = poll(&descriptor, 1, waitMs)
+                if ready < 0, errno == EINTR { continue }
+                if ready <= 0 { return false }
+                if descriptor.revents & Int16(POLLERR | POLLHUP | POLLNVAL) != 0,
+                   descriptor.revents & Int16(POLLOUT) == 0 {
+                    return false
+                }
+            }
+            return true
+        }
     }
 }

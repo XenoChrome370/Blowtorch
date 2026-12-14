@@ -147,20 +147,25 @@ public enum ArgumentParser {
     public static func parseDuration(_ text: String) -> TimeInterval? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty else { return nil }
+        let multiplier: Double
+        let number: String
         if trimmed.hasSuffix("ms") {
-            guard let value = Double(trimmed.dropLast(2)), value > 0 else { return nil }
-            return value / 1000
+            multiplier = 0.001
+            number = String(trimmed.dropLast(2))
+        } else if trimmed.hasSuffix("s") {
+            multiplier = 1
+            number = String(trimmed.dropLast())
+        } else if trimmed.hasSuffix("m") {
+            multiplier = 60
+            number = String(trimmed.dropLast())
+        } else {
+            multiplier = 1
+            number = trimmed
         }
-        if trimmed.hasSuffix("s") {
-            guard let value = Double(trimmed.dropLast()), value > 0 else { return nil }
-            return value
-        }
-        if trimmed.hasSuffix("m") {
-            guard let value = Double(trimmed.dropLast()), value > 0 else { return nil }
-            return value * 60
-        }
-        guard let value = Double(trimmed), value > 0 else { return nil }
-        return value
+        guard let value = Double(number), value.isFinite, value > 0 else { return nil }
+        // Keep every downstream Int/UInt64 conversion finite. A day is well
+        // beyond any browser deadline while still bounding the arithmetic.
+        return min(value * multiplier, 86_400)
     }
 
     /// Parse byte sizes such as `64mb`, `1gb`, or a bare count.
@@ -169,10 +174,16 @@ public enum ArgumentParser {
         guard !trimmed.isEmpty else { return nil }
         let units: [(String, Int)] = [("gb", 1 << 30), ("mb", 1 << 20), ("kb", 1 << 10), ("b", 1)]
         for (suffix, multiplier) in units where trimmed.hasSuffix(suffix) {
-            guard let value = Double(trimmed.dropLast(suffix.count)), value > 0 else { return nil }
-            return Int(value * Double(multiplier))
+            guard let value = Double(trimmed.dropLast(suffix.count)),
+                  value.isFinite, value > 0
+            else { return nil }
+            let bytes = value * Double(multiplier)
+            guard bytes <= Double(Int.max) else { return nil }
+            return Int(bytes)
         }
-        guard let value = Double(trimmed), value > 0 else { return nil }
+        guard let value = Double(trimmed), value.isFinite, value > 0,
+              value <= Double(Int.max)
+        else { return nil }
         return Int(value)
     }
 
@@ -180,7 +191,7 @@ public enum ArgumentParser {
     public static func parsePercent(_ text: String) -> Double? {
         var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if trimmed.hasSuffix("%") { trimmed.removeLast() }
-        guard let value = Double(trimmed), value > 0 else { return nil }
-        return value
+        guard let value = Double(trimmed), value.isFinite, value > 0 else { return nil }
+        return min(value, 100_000)
     }
 }

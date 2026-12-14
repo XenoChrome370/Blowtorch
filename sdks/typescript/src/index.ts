@@ -59,7 +59,30 @@ export async function run(
     return payload;
   } catch (error) {
     if (error instanceof BlowtorchError) throw error;
-    const failure = error as { stdout?: string; stderr?: string; code?: number };
+    const failure = error as {
+      stdout?: string;
+      stderr?: string;
+      code?: number | string | null;
+      killed?: boolean;
+      signal?: string | null;
+    };
+    if (failure.code == null && (failure.killed === true || failure.signal === "SIGTERM")) {
+      const payload: BlowtorchResponse = {
+        ok: false,
+        error: {
+          code: "timeout",
+          message: `bt did not answer within ${options.timeoutMs} ms`,
+          hint: "raise timeoutMs or check the daemon with bt logs",
+        },
+      };
+      throw new BlowtorchError(
+        "timeout",
+        String((payload.error as Record<string, unknown>).message),
+        2,
+        payload,
+        String((payload.error as Record<string, unknown>).hint),
+      );
+    }
     const payload = parseResponse(failure.stdout ?? "") as BlowtorchResponse;
     const detail = (payload.error as Record<string, unknown> | undefined) ?? {};
     throw new BlowtorchError(

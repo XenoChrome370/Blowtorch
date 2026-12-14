@@ -65,8 +65,16 @@ public final class HostRateLimiter {
         guard intervalMs > 0 else { return }
         let now = Date()
         let earliest = (last[host] ?? .distantPast).addingTimeInterval(intervalMs / 1000)
-        let delay = earliest.timeIntervalSince(now)
-        last[host] = now.addingTimeInterval(max(0, delay))
+        let rawDelay = earliest.timeIntervalSince(now)
+        // A corrupt or hand-edited config must not turn into an unbounded sleep
+        // or an invalid UInt64 conversion.
+        let delay = min(max(0, rawDelay), 600)
+        if last[host] == nil, last.count >= 512,
+           let oldest = last.min(by: { $0.value < $1.value })?.key
+        {
+            last.removeValue(forKey: oldest)
+        }
+        last[host] = now.addingTimeInterval(delay)
         if delay > 0 {
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
         }

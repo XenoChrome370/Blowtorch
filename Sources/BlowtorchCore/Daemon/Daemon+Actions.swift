@@ -227,8 +227,8 @@ extension Daemon {
             guard !text.isEmpty else {
                 return Wire.failure(.badArguments, message: "wait-for needs text", hint: "bt wait-for \(session.id) Results")
             }
-            let timeout = max(0.1, (request.options["timeout_ms"]?.doubleValue ?? 10_000) / 1000)
-            let poll = max(0.05, (request.options["poll_ms"]?.doubleValue ?? 200) / 1000)
+            let timeout = min(3600, max(0.1, (request.options["timeout_ms"]?.doubleValue ?? 10_000) / 1000))
+            let poll = min(60, max(0.05, (request.options["poll_ms"]?.doubleValue ?? 200) / 1000))
             let deadline = Date().addingTimeInterval(timeout)
             while Date() < deadline {
                 let document = await session.extractBeam()
@@ -269,7 +269,7 @@ extension Daemon {
         case .failure(let response):
             return response
         case .found(let session):
-            let timeout = max(1, (request.options["timeout_ms"]?.doubleValue ?? 30_000) / 1000)
+            let timeout = min(3600, max(1, (request.options["timeout_ms"]?.doubleValue ?? 30_000) / 1000))
             let direction: TorchSession.NavigationDirection
             var target: URL?
             switch verb {
@@ -321,13 +321,9 @@ extension Daemon {
                 }
             }
 
-            let probeURL = target ?? session.webView.url ?? session.currentURL
-            let probe = probeURL.map { url in Task { await TimingProbe.measure(url) } }
             guard let outcome = await session.navigate(direction, timeout: timeout) else {
-                _ = await probe?.value
                 return Wire.failure(.notFound, message: "session \(session.id) has no \(verb) history", hint: "bt ps")
             }
-            session.recordNetworkTiming(await probe?.value)
             if let failure = outcome.failure {
                 return failureResponse(failure, timeoutSeconds: timeout)
             }

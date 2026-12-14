@@ -333,7 +333,7 @@ public enum CommandTable {
         ),
         CommandSpec(
             name: "damper",
-            summary: "Report or set the idle window and memory floor",
+            summary: "Report or set the idle window and RSS ceiling",
             usage: "bt damper [--set <duration>]",
             flags: [CommandFlag("--set", value: "duration", "set damper_seconds, e.g. 15m")],
             example: "bt damper --set 15m"
@@ -532,7 +532,7 @@ public enum CommandTable {
         ),
         CommandSpec(
             name: "down",
-            summary: "Stop the daemon and quench its sessions",
+            summary: "Stop the daemon and tear down its sessions",
             usage: "bt down",
             example: "bt down"
         ),

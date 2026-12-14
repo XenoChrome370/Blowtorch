@@ -40,6 +40,7 @@ public final class Daemon {
     var server: UnixSocketServer?
     var idleTimer: Timer?
     var signalSources: [DispatchSourceSignal] = []
+    var sessionGates: [String: SessionGate] = [:]
     var startedAt = Date()
     var lastActivity = Date()
     var isStopping = false
@@ -132,6 +133,7 @@ public final class Daemon {
         server?.stop()
         server = nil
         unlink(paths.socket.path)
+        ash.flush()
         log.flush()
 
         if lockFD >= 0 {
@@ -190,6 +192,22 @@ public final class Daemon {
         defer { requestQueue.release() }
 
         let request = WireRequest(object: object)
+        var heldGate: (id: String, gate: SessionGate)?
+        if let request, let id = gatedSessionID(for: request) {
+            let gate = sessionGates[id] ?? SessionGate()
+            sessionGates[id] = gate
+            await gate.acquire()
+            heldGate = (id, gate)
+        }
+        defer {
+            if let heldGate {
+                heldGate.gate.release()
+                if heldGate.gate.isIdle {
+                    sessionGates.removeValue(forKey: heldGate.id)
+                }
+            }
+        }
+
         let started = Date()
         let cpuStart = CPUTime.seconds()
         let response = await dispatch(object)
@@ -200,6 +218,36 @@ public final class Daemon {
             started: started,
             cpuStart: cpuStart
         )
+    }
+
+    /// The session a request mutates, if it names a live one. Read-only daemon
+    /// verbs, session-creating verbs, and `snuff --all` do not take a gate.
+    private func gatedSessionID(for request: WireRequest) -> String? {
+        switch request.verb {
+        case "ignite", "thaw", "collect", "ash", "fetch", "preheat",
+             "ember", "damper", "tune", "ping", "ps", "assay", "calibrate", "gauge",
+             "fume", "nozzle", "export-nozzle", "import-nozzle", "approvals", "approval",
+             "shutdown":
+            return nil
+        case "snuff":
+            if request.options["all"]?.boolValue == true { return nil }
+        case "quench":
+            let action = request.arguments.first ?? ""
+            if action == "list" || action == "drop" || request.options["drop"]?.boolValue == true {
+                return nil
+            }
+        case "memory":
+            guard request.arguments.first == "learn" else { return nil }
+            let candidate = request.arguments.dropFirst().first
+                ?? request.options["session"]?.stringValue
+            return candidate.flatMap { sessions.session(id: $0) != nil ? $0 : nil }
+        default:
+            break
+        }
+
+        let candidate = request.arguments.first ?? request.options["session"]?.stringValue
+        guard let candidate, sessions.session(id: candidate) != nil else { return nil }
+        return candidate
     }
 
     /// Verbs that keep a session alive for the next command are subject to that

@@ -187,7 +187,7 @@ Everything lives under `~/.blowtorch` (override with `BLOWTORCH_HOME`):
 | `memory/` | Optional local-only site knowledge, one file per host |
 | `ash.jsonl` | Audit trail: navigations, actions, sparks, fetches, solder, quench/thaw, temper, approvals, memory |
 
-The idle watchdog quenches every session and exits after `damper_seconds` (default 600)
+The idle watchdog tears down every session and exits after `damper_seconds` (default 600)
 with no requests. The daemon accepts exactly one request per connection and answers with
 one line of sorted-key NDJSON.
 

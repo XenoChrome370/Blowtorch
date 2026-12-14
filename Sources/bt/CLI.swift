@@ -119,17 +119,17 @@ public enum CLI {
     /// deadline. The client deadline must outlive it, or the user sees a client
     /// timeout for a navigation that is still running.
     static let forwardedDeadlineVerbs: Set<String> = [
-        "ignite", "wait-for", "back", "forward", "reload", "goto", "spark", "flicker", "fetch",
+        "ignite", "read", "wait-for", "back", "forward", "reload", "goto", "spark", "flicker", "fetch",
         "monitor", "watch", "collect",
     ]
 
     static func defaultClientTimeout(for verb: String) -> TimeInterval {
         switch verb {
-        case "ignite", "goto", "back", "forward", "reload", "read", "act": return 40
+        case "ignite", "goto", "back", "forward", "reload", "read", "outline", "find", "act": return 40
         case "assay", "calibrate", "look", "wait-for", "flicker", "flame", "monitor", "watch": return 30
         case "solder": return 120
         case "collect": return 900
-        case "fume", "nozzle", "export-nozzle", "import-nozzle", "quench", "thaw", "ash", "gauge": return 15
+        case "fume", "nozzle", "export-nozzle", "import-nozzle", "quench", "thaw", "ash", "gauge": return 30
         case "fetch": return 60
         case "cookies", "storage", "headers", "spark", "eval": return 10
         case "locate", "forms", "diagnose", "approvals", "memory": return 30
@@ -247,6 +247,9 @@ public enum CLI {
             }
             if let grep = invocation.value("--grep") {
                 options["grep"] = .string(grep)
+            }
+            if verb == "read" {
+                options["timeout_ms"] = .int(Int((invocation.global.timeout ?? 30) * 1000))
             }
             return WireRequest(verb: verb, arguments: [target], options: options)
         case "find":
@@ -882,7 +885,7 @@ public enum CLI {
                 lines.append("failed pages:")
                 for value in failures.prefix(10) {
                     guard let page = value.objectValue else { continue }
-                    lines.append("  \(page["url"]?.stringValue ?? "")  \(page["error_message"]?.stringValue ?? "")}")
+                    lines.append("  \(page["url"]?.stringValue ?? "")  \(page["error_message"]?.stringValue ?? "")")
                 }
             }
             if let near = object["near_misses"]?.arrayValue, !near.isEmpty {

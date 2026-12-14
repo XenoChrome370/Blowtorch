@@ -27,6 +27,10 @@ extension ClientError: LocalizedError {
 }
 
 public enum UnixSocketClient {
+    /// Matches the daemon's response cap: a malformed or hostile peer cannot
+    /// grow the client's receive buffer without bound.
+    private static let maxResponseBytes = 64 * 1024 * 1024
+
     public static func send(
         path: String,
         object: JSONObject,
@@ -34,6 +38,7 @@ public enum UnixSocketClient {
     ) throws -> JSONObject {
         let line = try NDJSON.encodeLine(object)
         let request = Data(line)
+        let boundedTimeout = min(max(timeout, 0.05), 86_400)
 
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw ClientError.connect(errno) }
@@ -49,8 +54,8 @@ public enum UnixSocketClient {
         )
 
         var tv = timeval()
-        tv.tv_sec = Int(max(timeout, 0.05))
-        tv.tv_usec = Int32((max(timeout, 0.05) - Double(tv.tv_sec)) * 1_000_000)
+        tv.tv_sec = Int(boundedTimeout)
+        tv.tv_usec = Int32((boundedTimeout - Double(tv.tv_sec)) * 1_000_000)
         _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
 
@@ -93,6 +98,9 @@ public enum UnixSocketClient {
             let count = recv(fd, &chunk, chunk.count, 0)
             if count > 0 {
                 response.append(contentsOf: chunk.prefix(count))
+                guard response.count <= maxResponseBytes else {
+                    throw ClientError.malformed("daemon response exceeds \(maxResponseBytes) bytes")
+                }
             } else if count == 0 {
                 guard !response.isEmpty else {
                     throw ClientError.malformed("daemon closed the socket without a response")
@@ -164,6 +172,7 @@ public enum DaemonLauncher {
         paths: BlowtorchPaths,
         timeout: TimeInterval = 6
     ) throws -> JSONObject {
+        let boundedTimeout = min(max(timeout, 0.1), 86_400)
         if let response = try? ping(paths: paths, timeout: 0.5) {
             return response
         }
@@ -192,12 +201,22 @@ public enum DaemonLauncher {
         process.environment = environment
         try process.run()
 
-        let deadline = Date().addingTimeInterval(timeout)
+        let deadline = Date().addingTimeInterval(boundedTimeout)
         while Date() < deadline {
             if let response = try? ping(paths: paths, timeout: 0.5) {
                 return response
             }
             if !process.isRunning {
+                // Two clients can race to spawn a daemon. The loser exits while
+                // the winner still owns the lock and is finishing startup, so
+                // wait briefly for that daemon before calling this a failure.
+                let grace = min(deadline, Date().addingTimeInterval(2.5))
+                while Date() < grace {
+                    if let response = try? ping(paths: paths, timeout: 0.25) {
+                        return response
+                    }
+                    Thread.sleep(forTimeInterval: 0.05)
+                }
                 throw ClientError.daemonMissing(
                     "blowtorchd exited during startup (status \(process.terminationStatus)); see \(paths.log.path)"
                 )
@@ -205,7 +224,7 @@ public enum DaemonLauncher {
             Thread.sleep(forTimeInterval: 0.05)
         }
         throw ClientError.daemonMissing(
-            "blowtorchd did not answer within \(Int(timeout))s; see \(paths.log.path)"
+            "blowtorchd did not answer within \(Int(boundedTimeout))s; see \(paths.log.path)"
         )
     }
 
@@ -224,7 +243,7 @@ public struct DaemonClient {
 
     public init(paths: BlowtorchPaths, timeout: TimeInterval = 8) {
         self.paths = paths
-        self.timeout = timeout
+        self.timeout = min(max(timeout, 0.05), 86_400)
     }
 
     public func send(_ request: WireRequest, autoStart: Bool = true) throws -> JSONObject {

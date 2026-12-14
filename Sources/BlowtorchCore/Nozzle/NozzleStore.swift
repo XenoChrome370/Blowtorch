@@ -114,11 +114,12 @@ public final class NozzleStore {
     }
 
     public func exists(_ name: String) -> Bool {
-        manager.fileExists(atPath: fileURL(name: name).path)
+        guard Self.isValidName(name), !NozzleIdentity.syntheticNames.contains(name) else { return false }
+        return manager.fileExists(atPath: fileURL(name: name).path)
     }
 
     public func load(_ name: String) -> NozzleIdentity? {
-        guard !NozzleIdentity.syntheticNames.contains(name) else { return nil }
+        guard Self.isValidName(name), !NozzleIdentity.syntheticNames.contains(name) else { return nil }
         guard let data = try? Data(contentsOf: fileURL(name: name)) else { return nil }
         return try? decoder.decode(NozzleIdentity.self, from: data)
     }
@@ -178,6 +179,12 @@ public final class NozzleStore {
         try manager.createDirectory(at: directory, withIntermediateDirectories: true)
         try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
         var next = identity
+        // A corrupt or hand-edited identifier must not silently fall back to
+        // WebKit's default store, which would merge this nozzle's data with the
+        // default identity. Give the nozzle a fresh persistent store instead.
+        if UUID(uuidString: next.identifier) == nil {
+            next.identifier = UUID().uuidString
+        }
         next.updatedAt = Date()
         let data = try encoder.encode(next)
         let file = directory.appendingPathComponent("nozzle.json")

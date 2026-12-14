@@ -36,7 +36,11 @@ public enum SnuffMemory {
         // settle and keep the low-water reading, so a tiny transient allocation
         // cannot make teardown look like it added memory.
         var attempts = 0
-        while after > before, attempts < 4 {
+        // Reclaiming a real page frees megabytes. If the first reading is only
+        // a little above the original, polling again just adds latency to a
+        // failed ignite or an empty session without revealing anything.
+        let meaningfulDelta = 1024 * 1024
+        while after - before > meaningfulDelta, attempts < 4 {
             await settle()
             malloc_zone_pressure_relief(nil, 0)
             after = min(after, read())
