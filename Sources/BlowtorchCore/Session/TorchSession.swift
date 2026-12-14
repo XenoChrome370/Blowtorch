@@ -217,6 +217,11 @@ public final class TorchSession: NSObject {
     private var navigationStartedAt = Date()
     private var pendingUploadFiles: [URL]?
     var sparkRaces: [SparkRace] = []
+    /// Replaceable in tests to model WebKit work that outlives task cancellation.
+    var sparkJavaScriptEvaluator: @MainActor (WKWebView, String) async throws -> Any? = {
+        webView, script in
+        try await webView.evaluateJavaScript(script)
+    }
 
     public init(
         id: String,
@@ -466,8 +471,8 @@ public final class TorchSession: NSObject {
     // MARK: - Spark, storage, cookies
 
     /// Evaluate one expression. The wall-clock cap races the evaluation, so the
-    /// daemon always answers; JavaScript already running in the page cannot be
-    /// preempted, which the roadmap notes as a best-effort CPU bound.
+    /// daemon always answers. WebKit work cannot be preempted; the evaluator
+    /// retains only its WebView so the session can be released after the race.
     public func spark(
         _ expression: String,
         allowNet: Bool,
@@ -476,6 +481,8 @@ public final class TorchSession: NSObject {
         let started = Date()
         let script = PageScript.spark(expression, allowNet: allowNet)
         let cap = min(max(timeout, 0.001), 300)
+        let webView = self.webView
+        let evaluateJavaScript = sparkJavaScriptEvaluator
 
         return await withCheckedContinuation { continuation in
             let race = SparkRace(continuation: continuation)
@@ -486,16 +493,7 @@ public final class TorchSession: NSObject {
             }
             race.start(
                 timeout: cap,
-                evaluate: { [weak self] in
-                    guard let self else {
-                        return SparkOutcome(
-                            value: .null,
-                            type: "cancelled",
-                            durationMs: 0,
-                            timedOut: false,
-                            error: "spark cancelled"
-                        )
-                    }
+                evaluate: { [webView, evaluateJavaScript] in
                     guard !Task.isCancelled else {
                         return SparkOutcome(
                             value: .null,
@@ -505,7 +503,7 @@ public final class TorchSession: NSObject {
                             error: "spark cancelled"
                         )
                     }
-                    let raw = try? await self.webView.evaluateJavaScript(script)
+                    let raw = try? await evaluateJavaScript(webView, script)
                     let elapsed = Int((Date().timeIntervalSince(started) * 1000).rounded())
                     let text = raw as? String ?? "{}"
                     let parsed = (try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)))?.objectValue ?? [:]
