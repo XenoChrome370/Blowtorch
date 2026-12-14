@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Build the daemon as the accessory app bundle WebKit expects, plus the `bt`
-# client next to it. Local builds are ad-hoc signed; package.sh supplies a
-# Developer ID identity.
+# Build an arm64 daemon app bundle for macOS 14+, plus the arm64 `bt` client.
+# Local and distribution builds use ad-hoc signing; package.sh creates the
+# GitHub Release artifact.
 #
-#   ./scripts/bundle-daemon.sh                 release build, build/blowtorchd.app
-#   BLOWTORCH_UNIVERSAL=1 ./scripts/bundle-daemon.sh
+#   ./scripts/bundle-daemon.sh
 #
 # Output:
 #   build/blowtorchd.app          LSUIElement app wrapping the daemon binary
@@ -16,14 +15,9 @@ CONFIG="${BLOWTORCH_CONFIG:-release}"
 APP="$ROOT/build/blowtorchd.app"
 BIN_DIR="$ROOT/build/bin"
 
-BUILD_ARGS=(-c "$CONFIG")
-UNIVERSAL_NOTE=""
-if [[ "${BLOWTORCH_UNIVERSAL:-0}" == "1" ]]; then
-  BUILD_ARGS+=(--arch arm64 --arch x86_64)
-  UNIVERSAL_NOTE=", universal"
-fi
+BUILD_ARGS=(-c "$CONFIG" --arch arm64)
 
-echo "→ Building Blowtorch ($CONFIG$UNIVERSAL_NOTE)"
+echo "→ Building Blowtorch arm64 ($CONFIG)"
 swift build "${BUILD_ARGS[@]}"
 BIN_PATH="$(swift build "${BUILD_ARGS[@]}" --show-bin-path)"
 VERSION="$(sed -n 's/.*static let current = "\(.*\)"/\1/p' "$ROOT/Sources/BlowtorchProtocol/Wire.swift" | head -1)"
@@ -33,6 +27,13 @@ if [[ ! -x "$BIN_PATH/blowtorchd" || ! -x "$BIN_PATH/bt" ]]; then
   echo "error: expected blowtorchd and bt in $BIN_PATH" >&2
   exit 1
 fi
+for binary in "$BIN_PATH/blowtorchd" "$BIN_PATH/bt"; do
+  ARCHES="$(lipo -archs "$binary")"
+  if [[ " $ARCHES " != " arm64 " ]]; then
+    echo "error: $binary is not arm64-only: $ARCHES" >&2
+    exit 1
+  fi
+done
 
 echo "→ Wrapping the daemon"
 rm -rf "$APP"
@@ -78,18 +79,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-IDENTITY="${BLOWTORCH_SIGN_IDENTITY:--}"
-if [[ "$IDENTITY" == "-" ]]; then
-  echo "→ Ad-hoc signing (no BLOWTORCH_SIGN_IDENTITY)"
-  codesign --force --sign - "$APP"
-  codesign --force --sign - "$BIN_DIR/bt"
-else
-  echo "→ Signing with $IDENTITY"
-  codesign --force --options runtime --timestamp --sign "$IDENTITY" \
-    --identifier app.blowtorch.daemon "$APP"
-  codesign --force --options runtime --timestamp --sign "$IDENTITY" \
-    --identifier app.blowtorch.bt "$BIN_DIR/bt"
-fi
+echo "→ Ad-hoc signing"
+codesign --force --sign - "$APP"
+codesign --force --sign - "$BIN_DIR/bt"
 
 codesign --verify --deep --strict "$APP"
 echo "✓ $APP"

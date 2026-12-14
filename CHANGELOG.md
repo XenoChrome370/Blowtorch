@@ -2,6 +2,14 @@
 
 ## 1.1.0 — Agent intelligence
 
+### Distribution
+
+- macOS 14 Sonoma or newer on Apple Silicon (`arm64`) only.
+- Distributed through GitHub Releases as an ad-hoc signed DMG and ZIP.
+- Intel Macs and `x86_64` artifacts are not supported.
+- The app is not notarized; macOS may require approval through
+  System Settings → Privacy & Security → Open Anyway.
+
 Additive changes only. The v1.0 NDJSON schema, field meanings, stable block ids,
 session identities, MCP tools, SDK calls, and exit codes keep working.
 
