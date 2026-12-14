@@ -21,6 +21,8 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE"
 cp "$ROOT/build/bin/bt" "$STAGE/bt"
 cp -R "$ROOT/build/blowtorchd.app" "$STAGE/blowtorchd.app"
+cp "$ROOT/scripts/install.sh" "$STAGE/install.sh"
+chmod +x "$STAGE/install.sh"
 cp "$ROOT/README.md" "$STAGE/README.md"
 
 echo "→ Creating $DMG"

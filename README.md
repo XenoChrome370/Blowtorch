@@ -237,8 +237,6 @@ as a security boundary on its own. `memory_enabled` defaults to `false` and gate
 learning and memory fallback. `diagnostics_hook` defaults to `true` and installs
 a small main-frame script that records capped console errors; set it to `false`
 to remove that instrumentation.
-`diagnostics_hook` defaults to `true` and installs a small main-frame script that
-records capped console errors; set it to `false` to remove that instrumentation.
 
 ## Beam and Ember
 
@@ -547,19 +545,25 @@ its SHA-256 against `SHA256SUMS.txt`.
 
 ### Installation
 
-1. Open the downloaded DMG.
-2. Copy `blowtorchd.app` into `~/Library/Application Support/Blowtorch/` (create the
-   `Blowtorch` folder if needed), and copy `bt` into a directory on `PATH`, such as
-   `/usr/local/bin`. The daemon app stays in Application Support instead of appearing
-   in `Applications`.
-3. Open `~/Library/Application Support/Blowtorch/blowtorchd.app` once to approve it
-   with macOS, if prompted.
+1. Open the downloaded DMG and double-click `install.sh`. Terminal opens and runs
+   it: `blowtorchd.app` is installed into `~/Library/Application Support/Blowtorch/`
+   and `bt` into `/usr/local/bin`, asking for the administrator password only when
+   that directory needs one. `install.sh --user` puts `bt` into `~/.local/bin`
+   without sudo; `--bin-dir DIR` and `--app-dir DIR` override either destination.
+   The script stops a running daemon, replaces a previous install, and verifies the
+   binaries before it finishes.
+2. Manual alternative: copy `blowtorchd.app` into `~/Library/Application
+   Support/Blowtorch/` (create the `Blowtorch` folder if needed) and `bt` into a
+   directory on `PATH`, such as `/usr/local/bin`. The daemon app stays in
+   Application Support instead of appearing in `Applications`.
 
-This personal/open-source build is ad-hoc signed and is not notarized. macOS may show
-an “Apple could not verify this app is free of malware” or similar Privacy & Security
-warning. In System Settings → Privacy & Security, find Blowtorch and choose **Open
-Anyway**, then confirm the prompt. The application will remain blocked again only if
-the quarantine flag is restored or a different unnotarized copy is used.
+This personal/open-source build is ad-hoc signed and is not notarized. An app copied
+by hand may show an “Apple could not verify this app is free of malware” or similar
+Privacy & Security warning. In System Settings → Privacy & Security, find Blowtorch
+and choose **Open Anyway**, then confirm the prompt. The application will remain
+blocked again only if the quarantine flag is restored or a different unnotarized copy
+is used; installing through `install.sh` copies without the quarantine flag and
+normally needs no approval.
 
 Do not disable Gatekeeper globally. Gatekeeper may report `spctl` rejection for this
 ad-hoc signed, unnotarized application; that result is expected and is not a substitute

@@ -47,7 +47,12 @@ jobs:
           VERSION="$(sed -n 's/.*static let current = "\(.*\)"/\1/p' Sources/BlowtorchProtocol/Wire.swift | head -1)"
           DMG="dist/Blowtorch-$VERSION.dmg"
           ZIP="dist/Blowtorch-$VERSION.zip"
-          ditto -c -k --sequesterRsrc --keepParent build/blowtorchd.app build/bin/bt "$ZIP"
+          # ditto cannot archive multiple sources; stage a flat root instead.
+          ZIP_STAGE="build/zip-root"
+          rm -rf "$ZIP_STAGE"
+          mkdir -p "$ZIP_STAGE"
+          cp -R build/blowtorchd.app build/bin/bt scripts/install.sh "$ZIP_STAGE/"
+          ditto -c -k --sequesterRsrc "$ZIP_STAGE" "$ZIP"
           shasum -a 256 "$DMG" "$ZIP" > "dist/SHA256SUMS.txt"
 
       - name: Verify arm64 artifacts
@@ -58,28 +63,28 @@ jobs:
           codesign --verify --deep --strict build/blowtorchd.app
           codesign --verify --deep --strict build/bin/bt
           hdiutil verify dist/Blowtorch-*.dmg
+          unzip -l dist/Blowtorch-*.zip | grep -q "blowtorchd.app/Contents/MacOS/blowtorchd"
+          unzip -l dist/Blowtorch-*.zip | grep -q "install.sh"
 
       - name: Test packaged daemon and CLI
         run: |
           set -euo pipefail
           MOUNT="/tmp/Blowtorch-DMG"
-          INSTALL="/tmp/Blowtorch-Install"
           VERSION="$(sed -n 's/.*static let current = "\(.*\)"/\1/p' Sources/BlowtorchProtocol/Wire.swift | head -1)"
           DMG="dist/Blowtorch-$VERSION.dmg"
-          rm -rf "$MOUNT" "$INSTALL"
-          mkdir -p "$MOUNT" "$INSTALL"
+          rm -rf "$MOUNT"
+          mkdir -p "$MOUNT"
           hdiutil attach -nobrowse -mountpoint "$MOUNT" "$DMG"
-          cp -R "$MOUNT/blowtorchd.app" "$INSTALL/"
-          cp "$MOUNT/bt" "$INSTALL/"
+          bash "$MOUNT/install.sh"
           hdiutil detach "$MOUNT"
 
+          # bt resolves the daemon through the installed app-support layout.
           export BLOWTORCH_HOME="$RUNNER_TEMP/blowtorch-release"
-          export BLOWTORCH_DAEMON="$INSTALL/blowtorchd.app/Contents/MacOS/blowtorchd"
           rm -rf "$BLOWTORCH_HOME"
-          "$INSTALL/bt" up
-          "$INSTALL/bt" ping
-          "$INSTALL/bt" mcp <<< '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"release-audit","version":"1.0"}}}'
-          "$INSTALL/bt" down
+          bt up
+          bt ping
+          bt mcp <<< '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"release-audit","version":"1.0"}}}'
+          bt down
 
       - name: Create GitHub Release
         env:

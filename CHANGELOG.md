@@ -6,6 +6,9 @@
 
 - macOS 14 Sonoma or newer on Apple Silicon (`arm64`) only.
 - Distributed through GitHub Releases as an ad-hoc signed DMG and ZIP.
+- The DMG and ZIP include `install.sh`: double-click it on the mounted image to
+  install `blowtorchd.app` into `~/Library/Application Support/Blowtorch/` and
+  `bt` onto `PATH`; `--user` installs into `~/.local/bin` without sudo.
 - Intel Macs and `x86_64` artifacts are not supported.
 - The app is not notarized; macOS may require approval through
   System Settings → Privacy & Security → Open Anyway.
