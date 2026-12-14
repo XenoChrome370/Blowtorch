@@ -471,9 +471,10 @@ Fix the deterministic Swift compiler failure without reducing coverage; make tea
       - check: fresh mean 57.67 MiB RSS / 8.67 MiB footprint; one-session mean
         86.91 MiB / 20.50 MiB; two-second post-`snuff --all` mean
         88.21 MiB / 20.80 MiB. The 20 MiB target remains unmet.
-- [ ] Hosted CI on the pushed final SHA
-      - check: no hosted success can be recorded until the commit is pushed and the
-        run associated with that SHA completes successfully.
+- [x] Hosted CI on the pushed stabilization SHA
+      - check: commit `eeefcdc475a0a907c70df35ed3a93be828e84189` completed
+        GitHub Actions run 49206725808 successfully:
+        https://github.com/XenoChrome370/Blowtorch/actions/runs/49206725808
 
 ---
 
