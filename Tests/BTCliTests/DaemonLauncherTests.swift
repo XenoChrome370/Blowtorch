@@ -1,5 +1,7 @@
+import BlowtorchClient
 import BlowtorchProtocol
 import XCTest
+@testable import bt
 @testable import bt
 
 final class DaemonLauncherTests: XCTestCase {

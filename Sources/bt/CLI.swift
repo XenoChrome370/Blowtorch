@@ -1,3 +1,4 @@
+import BlowtorchClient
 import BlowtorchProtocol
 import Darwin
 import Foundation

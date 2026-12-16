@@ -1,4 +1,5 @@
 import BlowtorchProtocol
+import BlowtorchClient
 import Foundation
 
 /// Runs a `.btl` batch script. One command per line, `@directives` set defaults

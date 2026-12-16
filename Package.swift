@@ -6,12 +6,14 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "BlowtorchProtocol", targets: ["BlowtorchProtocol"]),
+        .library(name: "BlowtorchClient", targets: ["BlowtorchClient"]),
         .library(name: "BlowtorchCore", targets: ["BlowtorchCore"]),
         .executable(name: "blowtorchd", targets: ["blowtorchd"]),
         .executable(name: "bt", targets: ["bt"]),
     ],
     targets: [
         .target(name: "BlowtorchProtocol"),
+        .target(name: "BlowtorchClient", dependencies: ["BlowtorchProtocol"]),
         .target(
             name: "BlowtorchCore",
             dependencies: ["BlowtorchProtocol"],
@@ -28,7 +30,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "bt",
-            dependencies: ["BlowtorchProtocol"]
+            dependencies: ["BlowtorchProtocol", "BlowtorchClient"]
         ),
         .testTarget(
             name: "BlowtorchProtocolTests",
@@ -40,7 +42,7 @@ let package = Package(
         ),
         .testTarget(
             name: "BTCliTests",
-            dependencies: ["bt", "BlowtorchProtocol"]
+            dependencies: ["bt", "BlowtorchProtocol", "BlowtorchClient"]
         ),
     ],
     swiftLanguageModes: [.v5]

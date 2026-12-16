@@ -1,4 +1,5 @@
 import BlowtorchProtocol
+import BlowtorchClient
 import Foundation
 
 /// `bt mcp` speaks Model Context Protocol over stdio and maps browser tools onto

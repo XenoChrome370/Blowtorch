@@ -1,5 +1,6 @@
 import BlowtorchProtocol
 import Darwin
+import BlowtorchClient
 import Foundation
 
 /// `bt watch` is a read-only terminal view of what the torch is aimed at. It
